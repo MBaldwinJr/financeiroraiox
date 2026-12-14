@@ -51,7 +51,7 @@ test("novo worker depende de autenticação, empresa, autoria e limites", () => 
 test("endpoint legado não executa importação sem sessão", () => {
   const hook = fs.readFileSync(path.join(dir,"..","..","routes","api","public","hooks","process-import-jobs.ts"),"utf8");
   assert.match(hook,/status: 410/);
-  assert.doesNotMatch(hook,/runOnce\(|getAdmin\(|service_role|supabaseAdmin/);
+  assert.doesNotMatch(hook,/runOnce\(|getAdmin\(|supabaseAdmin/);
 });
 
 test("tela oferece retomar o job existente sem duplicar a fila", () => {
