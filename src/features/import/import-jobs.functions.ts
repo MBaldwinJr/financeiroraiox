@@ -1,5 +1,4 @@
 import { createServerFn } from "@tanstack/react-start";
-import { createHash } from "crypto";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { fetchAllRows } from "@/lib/supabase-paginate";
@@ -12,30 +11,6 @@ function normalizeText(s: string | null | undefined): string {
     .trim()
     .toLowerCase();
 }
-
-function fingerprintFor(
-  companyId: string,
-  r: {
-    date: string;
-    kind: "revenue" | "expense";
-    amountCents: number;
-    description: string;
-    docNumber?: string | null;
-    erpCode?: string | null;
-  },
-): string {
-  const key = [
-    companyId,
-    r.date,
-    r.kind,
-    r.amountCents,
-    normalizeText(r.description),
-    r.docNumber ?? "",
-    r.erpCode ?? "",
-  ].join("|");
-  return createHash("sha256").update(key).digest("hex");
-}
-
 
 const KINDS = ["revenue", "expense"] as const;
 
@@ -171,15 +146,27 @@ export const diagnoseImportJob = createServerFn({ method: "POST" })
       };
     }
 
-    const fps = rows.map((r) => ({ r, fp: fingerprintFor(job.company_id, r) }));
+    // Consultar tanto fingerprints legados quanto as ocorrências distintas
+    // gravadas pela importação ERP atual. Evita diagnóstico "0 encontrados"
+    // após a importação ter concluído corretamente.
+    const { fingerprintImportRows } = await import("./import-job-worker.domain");
+    const fps = fingerprintImportRows(job.company_id, rows).map((item) => ({
+      r: item.row,
+      fp: item.fingerprint,
+      legacyFp: item.legacyFingerprint,
+      occurrence: item.occurrence,
+    }));
     const fpToIntended = new Map<string, PayloadRow>();
-    fps.forEach(({ r, fp }) => fpToIntended.set(fp, r));
+    fps.forEach(({ r, fp, legacyFp, occurrence }) => {
+      fpToIntended.set(fp, r);
+      if (occurrence === 1) fpToIntended.set(legacyFp, r);
+    });
 
     const duplicateMap = new Map<string, DuplicateImportGroup>();
-    for (const { r, fp } of fps) {
-      const duplicate = duplicateMap.get(fp);
+    for (const { r, legacyFp } of fps) {
+      const duplicate = duplicateMap.get(legacyFp);
       if (!duplicate) {
-        duplicateMap.set(fp, {
+        duplicateMap.set(legacyFp, {
           date: r.date,
           description: r.description,
           amountCents: r.amountCents,
@@ -205,7 +192,8 @@ export const diagnoseImportJob = createServerFn({ method: "POST" })
       0,
     );
 
-    const allFps = [...new Set(fps.map((x) => x.fp))];
+    const allFps = [...new Set(fps.flatMap((x) => x.occurrence === 1
+      ? [x.fp, x.legacyFp] : [x.fp]))];
 
     // Pagination with IN() — chunk fingerprints to avoid URL limits
     const CHUNK = 200;
