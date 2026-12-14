@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -35,6 +35,8 @@ import { listCategories } from "@/features/catalog/catalog.functions";
 import {
   enqueueImportJob,
   getImportJob,
+  listRecentImportJobs,
+  processImportJobChunk,
 } from "@/features/import/import-jobs.functions";
 import {
   listErpMappings,
@@ -60,6 +62,8 @@ export function ErpPdfImportPage() {
   const [parsing, setParsing] = useState(false);
   const [tab, setTab] = useState<"review" | "mappings">("review");
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [processingError, setProcessingError] = useState<string | null>(null);
+  const chunkInFlight = useRef(false);
 
   const fetchCategories = useServerFn(listCategories);
   const categoriesQ = useQuery({
@@ -77,6 +81,8 @@ export function ErpPdfImportPage() {
 
   const enqueueFn = useServerFn(enqueueImportJob);
   const getJobFn = useServerFn(getImportJob);
+  const recentJobsFn = useServerFn(listRecentImportJobs);
+  const processChunkFn = useServerFn(processImportJobChunk);
   const saveMappingsFn = useServerFn(saveErpMappings);
   const purgeImportedFn = useServerFn(purgeImportedTransactions);
 
@@ -86,9 +92,45 @@ export function ErpPdfImportPage() {
     enabled: !!activeJobId,
     refetchInterval: (q) => {
       const s = q.state.data?.status;
-      return s === "completed" || s === "failed" ? false : 2000;
+      return s === "completed" || s === "failed" ? false : 1500;
     },
   });
+  const recentJobsQ = useQuery({
+    queryKey: ["recent-import-jobs", companyId],
+    queryFn: () => recentJobsFn({ data: { companyId: companyId!, limit: 10 } }),
+    enabled: !!companyId,
+    staleTime: 15_000,
+  });
+  const pendingJobs = (recentJobsQ.data ?? []).filter((job) =>
+    job.status === "pending" || job.status === "processing");
+
+  useEffect(() => {
+    setActiveJobId(null);
+    setProcessingError(null);
+  }, [companyId]);
+
+  // Executa lotes curtos na Vercel usando JWT + RLS. Se a aba for fechada,
+  // o job continua pendente e pode ser retomado sem reimportar o PDF.
+  useEffect(() => {
+    if (!activeJobId || !companyId || processingError || chunkInFlight.current) return;
+    const job = jobQ.data;
+    if (!job || !["pending", "processing"].includes(job.status)) return;
+    if (job.status === "processing" &&
+        Date.now() - Date.parse(job.updated_at) < 90_000) return;
+    chunkInFlight.current = true;
+    void processChunkFn({ data: { companyId, jobId: activeJobId } })
+      .then((result) => {
+        if ("error" in result && result.error) {
+          setProcessingError(result.error);
+        }
+      })
+      .catch((error: unknown) => {
+        setProcessingError(error instanceof Error ? error.message : "Falha ao processar lote.");
+      })
+      .finally(() => {
+        void jobQ.refetch().finally(() => { chunkInFlight.current = false; });
+      });
+  }, [activeJobId, companyId, processingError, jobQ.dataUpdatedAt, jobQ.data?.status, processChunkFn]);
 
   useEffect(() => {
     const j = jobQ.data;
@@ -127,8 +169,10 @@ export function ErpPdfImportPage() {
       });
     },
     onSuccess: ({ jobId }) => {
+      setProcessingError(null);
       setActiveJobId(jobId);
-      toast.info("Importação enfileirada — processando em segundo plano.");
+      void qc.invalidateQueries({ queryKey: ["recent-import-jobs", companyId] });
+      toast.info("Importação iniciada. Mantenha esta tela aberta para processar os lotes.");
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Falha ao enfileirar."),
   });
@@ -292,6 +336,26 @@ export function ErpPdfImportPage() {
         </CardContent>
       </Card>
 
+      {pendingJobs.length > 0 && !activeJobId && (
+        <Card className="glass-card border-amber-300/50">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div className="space-y-1">
+              <p className="text-sm font-semibold">Importação interrompida ou pendente</p>
+              <p className="text-xs text-muted-foreground">
+                {pendingJobs.length} job(s) aguardando processamento. Retome o mais recente
+                sem reenviar o PDF. Os anteriores não serão executados automaticamente.
+              </p>
+            </div>
+            <Button type="button" variant="outline" onClick={() => {
+              setProcessingError(null);
+              setActiveJobId(pendingJobs[0]!.id);
+            }}>
+              Retomar importação ({pendingJobs[0]!.total} lançamentos)
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
       {jobQ.data && (
         <Card className="glass-card">
           <CardContent className="space-y-2 p-4">
@@ -313,8 +377,18 @@ export function ErpPdfImportPage() {
               </span>
             </div>
             <Progress value={jobQ.data.total ? (jobQ.data.processed / jobQ.data.total) * 100 : 0} />
-            {jobQ.data.error && (
-              <p className="text-xs text-destructive">{jobQ.data.error}</p>
+            {(processingError || jobQ.data.error) && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-destructive">
+                  {processingError ?? jobQ.data.error}
+                </p>
+                {jobQ.data.status !== "failed" && (
+                  <Button type="button" size="sm" variant="outline"
+                    onClick={() => setProcessingError(null)}>
+                    Tentar novamente
+                  </Button>
+                )}
+              </div>
             )}
           </CardContent>
         </Card>
