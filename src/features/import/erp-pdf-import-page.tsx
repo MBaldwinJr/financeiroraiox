@@ -419,7 +419,7 @@ export function ErpPdfImportPage() {
               </Button>
               <Button
                 onClick={() => importMut.mutate()}
-                disabled={importMut.isPending || !selectedCount || jobQ.data?.status === "processing" || jobQ.data?.status === "pending"}
+                disabled={importMut.isPending || !selectedCount || pendingJobs.length > 0 || jobQ.data?.status === "processing" || jobQ.data?.status === "pending"}
               >
                 <Upload className="mr-2 h-4 w-4" />
                 {importMut.isPending ? "Enviando…" : `Importar ${selectedCount}`}
