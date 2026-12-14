@@ -1,0 +1,37 @@
+name: ERP import worker recovery
+
+on:
+  push:
+    branches:
+      - fix/erp-import-stuck-pending-20261214
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VERCEL: "1"
+    steps:
+      - name: Checkout without credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Setup Node 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+      - name: Install frozen dependencies
+        run: bun install --frozen-lockfile
+      - name: Import queue worker regression
+        run: node --test tests/erp-import-worker.test.cjs
+      - name: Finance domain regression
+        run: bun run test:domain
+      - name: TypeScript check
+        run: bunx tsc --noEmit
+      - name: Build for Vercel without secrets
+        run: bun run build
