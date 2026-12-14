@@ -196,7 +196,7 @@ export const diagnoseImportJob = createServerFn({ method: "POST" })
       ? [x.fp, x.legacyFp] : [x.fp]))];
 
     // Pagination with IN() — chunk fingerprints to avoid URL limits
-    const CHUNK = 200;
+    const CHUNK = 80;
     const existing: ExistingTx[] = [];
     for (let i = 0; i < allFps.length; i += CHUNK) {
       const slice = allFps.slice(i, i + CHUNK);
