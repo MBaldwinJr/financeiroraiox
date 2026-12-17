@@ -155,6 +155,7 @@ test("detalhe da linha financeira informa e exibe o sinal líquido", () => {
   assert.match(page, /line === "resultado_financeiro"/);
   assert.match(page, /t\.kind === "revenue" \? "Receita" : "Despesa"/);
   assert.match(page, /formatBRL\(t\.amount_cents\)/);
+  assert.match(page, /grandTotal !== 0/);
 });
 
 test("criação de categoria grava classe, linha contábil e sinal patrimonial", () => {
