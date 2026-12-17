@@ -249,9 +249,11 @@ function CategoriesPanel() {
                     : "Sem linha"}
                 </td>
                 <td className="px-2 py-2">
-                  {c.is_balance_sheet
+                  {c.is_balance_sheet === true
                     ? <Badge variant="secondary">Patrimonial</Badge>
-                    : <span className="text-xs text-muted-foreground">Resultado</span>}
+                    : c.is_balance_sheet === false
+                      ? <span className="text-xs text-muted-foreground">Resultado</span>
+                      : <span className="text-xs text-amber-600">Não configurado</span>}
                 </td>
               </tr>
             ))}
