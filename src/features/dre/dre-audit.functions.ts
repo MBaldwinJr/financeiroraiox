@@ -54,6 +54,7 @@ export interface DreAuditIssue {
     | "duplicidade_detectada"
     | "possivel_comissao_fora_comercial"
     | "possivel_juros_fora_financeiro"
+    | "possivel_receita_financeira_fora_financeiro"
     | "possivel_emprestimo_como_receita"
     | "possivel_devolucao_emprestimo_como_receita";
   suggestion: CategorySuggestion | null;
@@ -170,6 +171,7 @@ export const getDreAudit = createServerFn({ method: "POST" })
         duplicidade_detectada: 0,
         possivel_comissao_fora_comercial: 0,
         possivel_juros_fora_financeiro: 0,
+        possivel_receita_financeira_fora_financeiro: 0,
         possivel_emprestimo_como_receita: 0,
         possivel_devolucao_emprestimo_como_receita: 0,
       } as Record<DreAuditIssue["reason"], number>,
@@ -184,6 +186,7 @@ export const getDreAudit = createServerFn({ method: "POST" })
       possivel_emprestimo_como_receita: 1,
       possivel_devolucao_emprestimo_como_receita: 1,
       possivel_juros_fora_financeiro: 1,
+      possivel_receita_financeira_fora_financeiro: 1,
       possivel_comissao_fora_comercial: 2,
       conta_patrimonial_em_dre: 5,
     };
