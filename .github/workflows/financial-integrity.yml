@@ -2,9 +2,9 @@ name: Financial integrity checks
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, deploy/vercel-preview-20261121]
   push:
-    branches: [main]
+    branches: [main, deploy/vercel-preview-20261121]
   workflow_dispatch:
 
 permissions:

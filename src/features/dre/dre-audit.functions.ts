@@ -8,6 +8,12 @@ import { assertCompatibleAuditReassignment } from "./audit-reassignment.domain";
 import { previewReassignmentImpact } from "./audit-reassignment-preview.domain";
 import { reassignmentSnapshotToken } from "./audit-reassignment-snapshot.domain";
 import { canMutateAudit, requireAuditMutationRole } from "./dre-audit-permissions.domain";
+import {
+  semanticAuditReason,
+  suggestTransactionCategory,
+  type CategorySuggestion,
+  type SuggestionCategory,
+} from "./category-suggestions.domain";
 
 const Input = z.object({
   companyId: z.string().uuid(),
@@ -45,7 +51,13 @@ export interface DreAuditIssue {
     | "categoria_sem_account_class"
     | "sem_competencia"
     | "conta_patrimonial_em_dre"
-    | "duplicidade_detectada";
+    | "duplicidade_detectada"
+    | "possivel_comissao_fora_comercial"
+    | "possivel_juros_fora_financeiro"
+    | "possivel_receita_financeira_fora_financeiro"
+    | "possivel_emprestimo_como_receita"
+    | "possivel_devolucao_emprestimo_como_receita";
+  suggestion: CategorySuggestion | null;
 }
 
 export interface DreAuditSummary {
@@ -66,7 +78,7 @@ export const getDreAudit = createServerFn({ method: "POST" })
       "id, date, competencia, description, amount_cents, kind, fingerprint, category:categories(id, name, is_balance_sheet, dre_line, account_class)";
     // A DRE usa competência. Incluir também os registros sem competência pelo
     // ano da data do lançamento, sem duplicar linhas entre as consultas.
-    const [byCompetence, missingCompetence] = await Promise.all([
+    const [byCompetence, missingCompetence, categoriesResult] = await Promise.all([
       fetchAllRows<TxRow>((from, to) =>
         context.supabase
           .from("transactions")
@@ -88,7 +100,13 @@ export const getDreAudit = createServerFn({ method: "POST" })
           .lt("date", end)
           .range(from, to),
       ),
+      context.supabase
+        .from("categories")
+        .select("id, name, kind, account_class, dre_line, is_balance_sheet")
+        .eq("company_id", data.companyId),
     ]);
+    if (categoriesResult.error) throw new Error(categoriesResult.error.message);
+    const categories = (categoriesResult.data ?? []) as SuggestionCategory[];
     const rows = [...byCompetence, ...missingCompetence];
 
     const issues: DreAuditIssue[] = [];
@@ -100,7 +118,11 @@ export const getDreAudit = createServerFn({ method: "POST" })
     }
 
     for (const r of rows) {
-      const push = (reason: DreAuditIssue["reason"]) =>
+      const suggestion = suggestTransactionCategory(r, categories);
+      const push = (
+        reason: DreAuditIssue["reason"],
+        categorySuggestion: CategorySuggestion | null = suggestion,
+      ) =>
         issues.push({
           id: r.id,
           date: r.date,
@@ -110,6 +132,7 @@ export const getDreAudit = createServerFn({ method: "POST" })
           kind: r.kind,
           categoryName: r.category?.name ?? null,
           reason,
+          suggestion: categorySuggestion,
         });
 
       if (r.fingerprint && (fpCount.get(r.fingerprint) ?? 0) > 1) {
@@ -121,6 +144,10 @@ export const getDreAudit = createServerFn({ method: "POST" })
         push("sem_categoria");
         continue;
       }
+      // Sinais semânticos são verificados antes do filtro patrimonial: juros
+      // registrados como principal e empréstimos registrados como receita
+      // precisam aparecer na auditoria, mesmo quando a categoria tem metadados válidos.
+      if (suggestion) push(semanticAuditReason(suggestion), suggestion);
       if (r.category.is_balance_sheet) {
         // Movimentações patrimoniais são legitimamente excluídas da DRE.
         // Não marcar toda liquidação de fornecedor como inconsistência.
@@ -142,6 +169,11 @@ export const getDreAudit = createServerFn({ method: "POST" })
         sem_competencia: 0,
         conta_patrimonial_em_dre: 0,
         duplicidade_detectada: 0,
+        possivel_comissao_fora_comercial: 0,
+        possivel_juros_fora_financeiro: 0,
+        possivel_receita_financeira_fora_financeiro: 0,
+        possivel_emprestimo_como_receita: 0,
+        possivel_devolucao_emprestimo_como_receita: 0,
       } as Record<DreAuditIssue["reason"], number>,
     );
 
@@ -151,6 +183,11 @@ export const getDreAudit = createServerFn({ method: "POST" })
       sem_competencia: 2,
       duplicidade_detectada: 3,
       categoria_sem_account_class: 4,
+      possivel_emprestimo_como_receita: 1,
+      possivel_devolucao_emprestimo_como_receita: 1,
+      possivel_juros_fora_financeiro: 1,
+      possivel_receita_financeira_fora_financeiro: 1,
+      possivel_comissao_fora_comercial: 2,
       conta_patrimonial_em_dre: 5,
     };
     issues.sort((a, b) =>

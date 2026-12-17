@@ -31,6 +31,16 @@ import {
   listParties,
 } from "@/features/catalog/catalog.functions";
 import { Badge } from "@/components/ui/badge";
+import {
+  ACCOUNT_CLASS_OPTIONS,
+  ACCOUNT_CLASS_LABELS,
+  CATEGORY_DRE_LINE_LABELS,
+  getAllowedAccountClasses,
+  getDefaultAccountClass,
+  getDefaultDreGroup,
+  resolveCategoryAccounting,
+  type AccountClass,
+} from "./category-accounting.domain";
 
 const DRE_GROUPS = [
   { value: "revenue", label: "Receita" },
@@ -76,7 +86,12 @@ function CategoriesPanel() {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [kind, setKind] = useState<"revenue" | "expense">("expense");
-  const [dreGroup, setDreGroup] = useState<typeof DRE_GROUPS[number]["value"]>("operational");
+  const [accountClass, setAccountClass] = useState<AccountClass>(getDefaultAccountClass("expense"));
+  const [dreGroup, setDreGroup] = useState<typeof DRE_GROUPS[number]["value"]>(
+    getDefaultDreGroup(getDefaultAccountClass("expense")),
+  );
+  const allowedAccountClasses = getAllowedAccountClasses(kind);
+  const accounting = resolveCategoryAccounting(kind, accountClass);
 
   const cats = useQuery({
     queryKey: ["categories", companyId],
@@ -85,13 +100,14 @@ function CategoriesPanel() {
   });
   const mut = useMutation({
     mutationFn: () =>
-      create({ data: { companyId: companyId!, name, kind, dreGroup } }),
+      create({ data: { companyId: companyId!, name, kind, accountClass, dreGroup } }),
     onSuccess: () => {
       toast.success("Categoria criada");
       setOpen(false);
       setName("");
       qc.invalidateQueries({ queryKey: ["categories", companyId] });
     },
+    onError: (error: Error) => toast.error(error.message),
   });
 
   return (
@@ -121,7 +137,19 @@ function CategoriesPanel() {
                 </div>
                 <div className="space-y-1.5">
                   <Label>Tipo</Label>
-                  <Select value={kind} onValueChange={(v) => setKind(v as "revenue" | "expense")}>
+                  <Select
+                    value={kind}
+                    onValueChange={(value) => {
+                      const nextKind = value as "revenue" | "expense";
+                      setKind(nextKind);
+                      const allowed = getAllowedAccountClasses(nextKind);
+                      if (!allowed.includes(accountClass)) {
+                        const nextClass = getDefaultAccountClass(nextKind);
+                        setAccountClass(nextClass);
+                        setDreGroup(getDefaultDreGroup(nextClass));
+                      }
+                    }}
+                  >
                     <SelectTrigger>
                       <SelectValue />
                     </SelectTrigger>
@@ -132,7 +160,31 @@ function CategoriesPanel() {
                   </Select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label>Grupo DRE</Label>
+                  <Label>Natureza contábil</Label>
+                  <Select
+                    value={accountClass}
+                    onValueChange={(value) => {
+                      const nextClass = value as AccountClass;
+                      setAccountClass(nextClass);
+                      setDreGroup(getDefaultDreGroup(nextClass));
+                    }}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {ACCOUNT_CLASS_OPTIONS
+                        .filter((option) => allowedAccountClasses.includes(option.value))
+                        .map((option) => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Grupo gerencial</Label>
                   <Select
                     value={dreGroup}
                     onValueChange={(v) => setDreGroup(v as typeof dreGroup)}
@@ -149,7 +201,14 @@ function CategoriesPanel() {
                     </SelectContent>
                   </Select>
                 </div>
-                <Button type="submit" className="w-full" disabled={mut.isPending || !name}>
+                <div className="rounded-md border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+                  Linha contábil: <strong>{CATEGORY_DRE_LINE_LABELS[accounting.dreLine]}</strong>
+                  {" · "}
+                  {accounting.isBalanceSheet
+                    ? "Conta patrimonial: fica fora da DRE."
+                    : "Conta de resultado: participa da DRE conforme sua linha."}
+                </div>
+                <Button type="submit" className="w-full" disabled={mut.isPending || !name.trim()}>
                   Criar
                 </Button>
               </form>
@@ -161,7 +220,10 @@ function CategoriesPanel() {
             <tr className="border-b border-border">
               <th className="px-2 py-2 text-left">Nome</th>
               <th className="px-2 py-2 text-left">Tipo</th>
-              <th className="px-2 py-2 text-left">Grupo DRE</th>
+              <th className="px-2 py-2 text-left">Natureza contábil</th>
+              <th className="px-2 py-2 text-left">Grupo gerencial</th>
+              <th className="px-2 py-2 text-left">Linha DRE</th>
+              <th className="px-2 py-2 text-left">Balanço</th>
             </tr>
           </thead>
           <tbody>
@@ -173,8 +235,25 @@ function CategoriesPanel() {
                     {c.kind === "revenue" ? "Receita" : "Despesa"}
                   </Badge>
                 </td>
+                <td className="px-2 py-2 text-xs">
+                  {c.account_class
+                    ? ACCOUNT_CLASS_LABELS[c.account_class as AccountClass]
+                    : "Sem classe contábil"}
+                </td>
                 <td className="px-2 py-2 text-muted-foreground">
                   {DRE_GROUPS.find((g) => g.value === c.dre_group)?.label}
+                </td>
+                <td className="px-2 py-2 text-xs text-muted-foreground">
+                  {c.dre_line
+                    ? CATEGORY_DRE_LINE_LABELS[c.dre_line as keyof typeof CATEGORY_DRE_LINE_LABELS] ?? c.dre_line
+                    : "Sem linha"}
+                </td>
+                <td className="px-2 py-2">
+                  {c.is_balance_sheet === true
+                    ? <Badge variant="secondary">Patrimonial</Badge>
+                    : c.is_balance_sheet === false
+                      ? <span className="text-xs text-muted-foreground">Resultado</span>
+                      : <span className="text-xs text-amber-600">Não configurado</span>}
                 </td>
               </tr>
             ))}

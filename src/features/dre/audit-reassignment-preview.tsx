@@ -127,10 +127,16 @@ export function AuditReassignmentPreview({
               Não preencha datas automaticamente sem conferir o fato gerador.
             </p>
           )}
-          {!impact.destinationHasDreLine && (
+          {impact.destinationIsBalanceSheet && (
+            <p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-blue-950">
+              O destino é patrimonial e, corretamente, ficará fora da DRE. A simulação mostra o efeito
+              de retirar estes lançamentos do resultado; confira contrato, extrato e natureza do principal.
+            </p>
+          )}
+          {!impact.destinationHasDreLine && !impact.destinationIsBalanceSheet && (
             <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
-              O destino está fora das linhas calculadas pela DRE.
-              Confirme se é realmente patrimonial ou se precisa de mapeamento contábil.
+              O destino não é patrimonial e está fora das linhas calculadas pela DRE.
+              Revise a natureza contábil antes de aplicar.
             </p>
           )}
           {noImpact && (
