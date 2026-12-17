@@ -89,8 +89,8 @@ export function buildDreMatrix(stored: Record<StoredLine, DreMonthRow>): DreMatr
   );
   const depreciacao = clone(stored.depreciacao);
   const ebit = subtract(ebitda, depreciacao);
-  const resultado_financeiro = clone(stored.resultado_financeiro); // pode ser +/-
-  // Somar resultado financeiro (positivo receita, negativo despesa). Armazenado como "abatimento" (positivo = despesa).
+  const resultado_financeiro = clone(stored.resultado_financeiro); // positivo = despesa líquida; negativo = receita líquida
+  // O resultado financeiro líquido é subtraído do EBIT para chegar ao LAIR.
   const lair: DreMonthRow = {
     monthly: ebit.monthly.map((v, i) => v - resultado_financeiro.monthly[i]),
     total: 0,
