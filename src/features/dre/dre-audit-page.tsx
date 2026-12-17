@@ -451,7 +451,7 @@ export function DreAuditPage() {
                       <TableHead>Competência</TableHead>
                       <TableHead>Descrição</TableHead>
                       <TableHead>Categoria atual</TableHead>
-                      <TableHead>Sugestão segura</TableHead>
+                      <TableHead>Sugestão pela descrição</TableHead>
                       <TableHead className="text-right">Valor</TableHead>
                       <TableHead>Motivo</TableHead>
                     </TableRow>
@@ -492,7 +492,7 @@ export function DreAuditPage() {
                                 Usar: {issue.suggestion.categoryName}
                               </Button>
                               <span className="text-[11px] leading-4 text-muted-foreground">
-                                Confiança alta · {issue.suggestion.explanation}
+                                Correspondência textual alta · {issue.suggestion.explanation}
                               </span>
                             </div>
                           ) : (
