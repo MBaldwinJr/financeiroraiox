@@ -16,12 +16,14 @@ export interface SuggestionTransaction {
 export type CategorySuggestionReason =
   | "commission"
   | "financial_interest"
+  | "financial_income"
   | "loan_proceeds"
   | "loan_return";
 
 export type SemanticAuditReason =
   | "possivel_comissao_fora_comercial"
   | "possivel_juros_fora_financeiro"
+  | "possivel_receita_financeira_fora_financeiro"
   | "possivel_emprestimo_como_receita"
   | "possivel_devolucao_emprestimo_como_receita";
 
@@ -85,6 +87,18 @@ export function suggestTransactionCategory(
     );
     reason = "financial_interest";
     explanation = "A descrição indica juros; se o valor for apenas encargo, ele deve ser separado do principal patrimonial do empréstimo.";
+  } else if (transaction.kind === "revenue" && /\bjuros\b/.test(description)) {
+    target = findCategory(
+      categories,
+      (category) =>
+        category.kind === "revenue" &&
+        category.account_class === "financial_result" &&
+        category.dre_line === "resultado_financeiro" &&
+        !category.is_balance_sheet &&
+        normalize(category.name) === "receitas financeiras",
+    );
+    reason = "financial_income";
+    explanation = "A descrição indica juros recebidos; se for rendimento financeiro, deve reduzir a despesa financeira líquida.";
   } else if (
     transaction.kind === "revenue" &&
     /\bdevolu\w*/.test(description) &&
@@ -137,6 +151,8 @@ export function semanticAuditReason(
       return "possivel_comissao_fora_comercial";
     case "financial_interest":
       return "possivel_juros_fora_financeiro";
+    case "financial_income":
+      return "possivel_receita_financeira_fora_financeiro";
     case "loan_proceeds":
       return "possivel_emprestimo_como_receita";
     case "loan_return":
