@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { fetchAllRows } from "@/lib/supabase-paginate";
 import type { DreLine } from "./dre-engine/dre-engine.types";
+import { signedDreAmount } from "./dre-engine/dre-engine.domain";
 
 export const DRE_LINE_LABELS: Record<DreLine, string> = {
   receita_bruta: "Receita Bruta",
@@ -108,7 +109,7 @@ export const getDreLineBreakdown = createServerFn({ method: "GET" })
         competencia: r.competencia,
         date: r.date,
         description: r.description,
-        amount_cents: r.amount_cents,
+        amount_cents: signedDreAmount(data.line, r.kind, r.amount_cents),
         kind: r.kind,
         category_id: r.category_id,
         category_name: r.category?.name ?? null,
@@ -121,13 +122,15 @@ export const getDreLineBreakdown = createServerFn({ method: "GET" })
           total: 0,
           count: 0,
         };
-        cur.total += r.amount_cents;
+        cur.total += signedDreAmount(data.line, r.kind, r.amount_cents);
         cur.count += 1;
         totalsMap.set(r.category_id, cur);
       }
     }
 
-    const totals = Array.from(totalsMap.values()).sort((a, b) => b.total - a.total);
+    const totals = Array.from(totalsMap.values()).sort(
+      (a, b) => Math.abs(b.total) - Math.abs(a.total),
+    );
     const grandTotal = totals.reduce((s, t) => s + t.total, 0);
 
     return { line: data.line, year: data.year, totals, transactions: txs, grandTotal };

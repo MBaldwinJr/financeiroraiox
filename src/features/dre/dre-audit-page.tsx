@@ -52,6 +52,11 @@ const REASON_LABELS: Record<DreAuditIssue["reason"], string> = {
   sem_competencia: "Sem competência",
   conta_patrimonial_em_dre: "Conta patrimonial (excluída da DRE)",
   duplicidade_detectada: "Duplicidade detectada",
+  possivel_comissao_fora_comercial: "Comissão fora de despesas comerciais",
+  possivel_juros_fora_financeiro: "Juros pagos fora do resultado financeiro",
+  possivel_receita_financeira_fora_financeiro: "Juros recebidos fora do resultado financeiro",
+  possivel_emprestimo_como_receita: "Empréstimo classificado como receita",
+  possivel_devolucao_emprestimo_como_receita: "Devolução de empréstimo classificada como receita",
 };
 
 const REASON_TONE: Record<DreAuditIssue["reason"], "critical" | "warning" | "info"> = {
@@ -61,6 +66,11 @@ const REASON_TONE: Record<DreAuditIssue["reason"], "critical" | "warning" | "inf
   sem_competencia: "warning",
   conta_patrimonial_em_dre: "info",
   duplicidade_detectada: "critical",
+  possivel_comissao_fora_comercial: "warning",
+  possivel_juros_fora_financeiro: "critical",
+  possivel_receita_financeira_fora_financeiro: "warning",
+  possivel_emprestimo_como_receita: "critical",
+  possivel_devolucao_emprestimo_como_receita: "critical",
 };
 
 const REASON_HINTS: Record<DreAuditIssue["reason"], string> = {
@@ -76,6 +86,16 @@ const REASON_HINTS: Record<DreAuditIssue["reason"], string> = {
     "Conta patrimonial (Balanço) — fornecedores, principal de empréstimos ou imobilizado. É excluída do resultado. Seu efeito no saldo de caixa depende de conciliação de liquidações e contas bancárias, ainda não homologada. Item informativo.",
   duplicidade_detectada:
     "Há lançamentos com a mesma impressão digital. Isso pode indicar uma importação duplicada, mas não comprova duplicidade. Confronte extratos e documentos antes de marcar algum registro como excluído.",
+  possivel_comissao_fora_comercial:
+    "A descrição indica comissão, mas a categoria atual não representa despesa comercial. Confira o documento e o beneficiário antes de reclassificar.",
+  possivel_juros_fora_financeiro:
+    "A descrição indica juros pagos, mas a categoria atual não é de resultado financeiro. Separe juros e tarifas do principal do empréstimo; confirme que o valor não mistura principal e encargos.",
+  possivel_receita_financeira_fora_financeiro:
+    "A descrição indica juros recebidos, mas a categoria atual não é receita financeira. Confira se o valor é rendimento/juros e não devolução de principal.",
+  possivel_emprestimo_como_receita:
+    "A descrição indica aporte/recebimento de empréstimo classificado como receita. O principal recebido é passivo, não faturamento. Confira contrato e extrato antes de reclassificar.",
+  possivel_devolucao_emprestimo_como_receita:
+    "A descrição indica devolução de principal emprestado. A entrada reduz um ativo a receber e não é receita operacional. Confirme contrato e extrato.",
 };
 
 export function DreAuditPage() {
@@ -434,7 +454,8 @@ export function DreAuditPage() {
                       <TableHead>Data</TableHead>
                       <TableHead>Competência</TableHead>
                       <TableHead>Descrição</TableHead>
-                      <TableHead>Categoria</TableHead>
+                      <TableHead>Categoria atual</TableHead>
+                      <TableHead>Sugestão pela descrição</TableHead>
                       <TableHead className="text-right">Valor</TableHead>
                       <TableHead>Motivo</TableHead>
                     </TableRow>
@@ -458,6 +479,30 @@ export function DreAuditPage() {
                           {issue.description ?? "—"}
                         </TableCell>
                         <TableCell className="text-xs">{issue.categoryName ?? "—"}</TableCell>
+                        <TableCell className="min-w-[220px]">
+                          {issue.suggestion ? (
+                            <div className="flex flex-col items-start gap-1">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={!canMutate}
+                                onClick={() => {
+                                  setSelected(new Set([issue.id]));
+                                  setTargetCategory(issue.suggestion!.categoryId);
+                                  setSelectedGroup(null);
+                                }}
+                              >
+                                Usar: {issue.suggestion.categoryName}
+                              </Button>
+                              <span className="text-[11px] leading-4 text-muted-foreground">
+                                Correspondência textual alta · {issue.suggestion.explanation}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">Sem sugestão automática segura</span>
+                          )}
+                        </TableCell>
                         <TableCell className="text-right text-xs tabular-nums">
                           {formatBRL(issue.amount_cents)}
                         </TableCell>

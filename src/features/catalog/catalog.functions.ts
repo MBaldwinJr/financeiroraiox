@@ -1,6 +1,11 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import {
+  ACCOUNT_CLASS_VALUES,
+  DRE_GROUP_VALUES,
+  resolveCategoryAccounting,
+} from "./category-accounting.domain";
 
 const CompanyIdSchema = z.object({ companyId: z.string().uuid() });
 
@@ -10,7 +15,7 @@ export const listCategories = createServerFn({ method: "GET" })
   .handler(async ({ context, data }) => {
     const { data: rows, error } = await context.supabase
       .from("categories")
-      .select("id, name, kind, dre_group, parent_id")
+      .select("id, name, kind, account_class, dre_group, dre_line, is_balance_sheet, parent_id")
       .eq("company_id", data.companyId)
       .order("name");
     if (error) throw new Error(error.message);
@@ -112,28 +117,24 @@ export const createParty = createServerFn({ method: "POST" })
 
 const CategoryInput = z.object({
   companyId: z.string().uuid(),
-  name: z.string().min(1).max(120),
+  name: z.string().trim().min(1).max(120),
   kind: z.enum(["revenue", "expense"]),
-  dreGroup: z.enum([
-    "revenue",
-    "cmv",
-    "supplier",
-    "freight",
-    "fixed",
-    "variable",
-    "operational",
-    "other",
-  ]),
+  accountClass: z.enum(ACCOUNT_CLASS_VALUES),
+  dreGroup: z.enum(DRE_GROUP_VALUES),
 });
 export const createCategory = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => CategoryInput.parse(input))
   .handler(async ({ context, data }) => {
+    const accounting = resolveCategoryAccounting(data.kind, data.accountClass);
     const { error } = await context.supabase.from("categories").insert({
       company_id: data.companyId,
       name: data.name,
       kind: data.kind,
+      account_class: data.accountClass,
       dre_group: data.dreGroup,
+      dre_line: accounting.dreLine,
+      is_balance_sheet: accounting.isBalanceSheet,
     });
     if (error) throw new Error(error.message);
     return { ok: true };

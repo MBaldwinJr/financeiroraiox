@@ -132,3 +132,38 @@ test("total anual de saídas corresponde exatamente à soma das três origens e 
   assert.equal(sum("outflowsCents"), sum("supplierPaymentsCents") +
     sum("operatingPaymentsCents") + sum("otherPatrimonialPaymentsCents"));
 });
+
+
+test("Dashboard Caixa e Fluxo de Caixa concordam para fornecedores e CMV sem duplicidade", () => {
+  const paidExpenses = [
+    payment("2026-05-04", 250000, "supplier", true),
+    payment("2026-05-05", 15000, "fixed", false),
+    payment("2026-05-06", 60000, "cmv", false),
+    payment("2026-05-07", 9000, "cmv", true),
+  ];
+  const movements = buildCashMovementMonths([], paidExpenses);
+  const buckets = Array.from({ length: 12 }, () => types.emptyMonthBucket());
+  dashboard.applyCashExpenses(buckets, paidExpenses);
+
+  assert.equal(movements[4].cmvExcludedCents, 69000);
+  assert.equal(movements[4].supplierPaymentsCents, 250000);
+  assert.equal(movements[4].operatingPaymentsCents, 15000);
+  assert.equal(movements[4].outflowsCents, 265000);
+  assert.equal(buckets[4].expense, 265000);
+  assert.equal(buckets[4].cmv, 0);
+  assert.equal(buckets[4].supplier, 250000);
+  assert.equal(buckets[4].fixed, 15000);
+  assert.equal(buckets[4].expense, movements[4].outflowsCents);
+
+  const kpis = dashboard.computeKpis(buckets, [4]);
+  assert.equal(kpis.totalExpenses, 265000);
+  assert.equal(kpis.netProfit, -265000);
+});
+
+test("Dashboard não inventa movimento de caixa em mês somente com CMV", () => {
+  const onlyCmv = [payment("2026-11-05", 120000, "cmv", false)];
+  const onlySupplier = [payment("2026-11-06", 10000, "supplier", true)];
+  assert.equal(dashboard.hasFinancialActivity("cash", 11, [], [], onlyCmv, []), false);
+  assert.equal(dashboard.hasFinancialActivity("cash", 11, [], [], onlySupplier, []), true);
+  assert.equal(dashboard.hasFinancialActivity("cash", 12, [], [], onlySupplier, []), false);
+});

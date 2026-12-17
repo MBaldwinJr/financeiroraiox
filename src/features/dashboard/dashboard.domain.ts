@@ -132,10 +132,21 @@ export function applyCashExpenses(
     }
   }
   for (const r of paidExpenseRows) {
-    if (!r.paid_at || r.category?.is_balance_sheet === true) continue;
+    if (!r.paid_at) continue;
+    const group = r.category?.dre_group ?? "other";
+
+    // CMV é custo por competência, não uma saída adicional de caixa.
+    // O fluxo de caixa também exclui CMV marcado como pago.
+    if (group === "cmv") continue;
+
+    // Pagamentos a fornecedores liquidam obrigações patrimoniais e são
+    // saídas reais de caixa, mesmo com is_balance_sheet = true.
+    // Outros itens patrimoniais continuam fora deste resultado operacional
+    // do Dashboard; a tela Fluxo de Caixa os apresenta separadamente.
+    if (r.category?.is_balance_sheet === true && group !== "supplier") continue;
+
     const b = monthly[monthIndex(r.paid_at)];
     b.expense += r.amount_cents;
-    const group = r.category?.dre_group ?? "other";
     (b as unknown as Record<string, number>)[group] += r.amount_cents;
   }
   return monthly;
@@ -296,7 +307,11 @@ export function hasFinancialActivity(
   if (basis === "cash") {
     return (
       paidRevenues.some((row) => isResultCategory(row.category) && isWithinPeriod(row.paid_at)) ||
-      paidExpenses.some((row) => isResultCategory(row.category) && isWithinPeriod(row.paid_at))
+      paidExpenses.some((row) =>
+        isWithinPeriod(row.paid_at) &&
+        row.category?.dre_group !== "cmv" &&
+        (row.category?.dre_group === "supplier" || isResultCategory(row.category))
+      )
     );
   }
 

@@ -6,12 +6,13 @@ import { useCompanyStore } from "@/stores/company-store";
 import { useFilterStore } from "@/stores/filter-store";
 import { financialFiltersKey, selectFinancialFilters } from "@/lib/financial-filters";
 import { getDreMatrix } from "@/features/dre/dre-engine/dre-engine.functions";
+import { getDreUncategorizedSummary } from "@/features/dre/uncategorized-summary.functions";
 import { CmvReconciliationSection } from "@/features/inventory/cmv-reconciliation-section";
 import { STORED_DRE_LINES, type StoredDreLine } from "@/features/dre/dre-line.functions";
 import { FilterBar } from "@/components/layout/filter-bar";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { Info } from "lucide-react";
+import { AlertTriangle, Info } from "lucide-react";
 import { formatBRL, formatPct, MONTH_LABELS } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import type { DreLine, DreMatrix } from "./dre-engine/dre-engine.types";
@@ -50,11 +51,21 @@ export function DrePage() {
   const filters = selectFinancialFilters(useFilterStore());
   const filterKey = financialFiltersKey(filters);
   const fetcher = useServerFn(getDreMatrix);
+  const fetchUncategorized = useServerFn(getDreUncategorizedSummary);
   const query = useQuery({
     queryKey: ["dre-matrix", companyId, range.year, filterKey],
     queryFn: () => fetcher({ data: { companyId: companyId!, year: range.year, ...filters } }),
     enabled: !!companyId,
     staleTime: 90_000,
+    refetchOnWindowFocus: false,
+    retry: 1,
+  });
+  // Consulta apenas os itens sem categoria, sem baixar todo o livro financeiro.
+  const uncategorizedQuery = useQuery({
+    queryKey: ["dre-uncategorized-summary", companyId, range.year],
+    queryFn: () => fetchUncategorized({ data: { companyId: companyId!, year: range.year } }),
+    enabled: !!companyId,
+    staleTime: 45_000,
     refetchOnWindowFocus: false,
     retry: 1,
   });
@@ -77,6 +88,36 @@ export function DrePage() {
         </p>
       </header>
       <FilterBar />
+
+      {uncategorizedQuery.data && uncategorizedQuery.data.count > 0 && (
+        <div role="status" className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-amber-300/50 bg-amber-50/90 p-4 text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+          <div className="flex min-w-0 items-start gap-3">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+            <div className="space-y-1">
+              <p className="text-sm font-semibold">
+                {uncategorizedQuery.data.count} lançamento(s) sem categoria em {range.year}
+              </p>
+              <p className="text-xs leading-relaxed">
+                {uncategorizedQuery.data.expenseCount} despesa(s): {formatBRL(uncategorizedQuery.data.expenseCents)}
+                {" · "}
+                {uncategorizedQuery.data.revenueCount} receita(s): {formatBRL(uncategorizedQuery.data.revenueCents)}.
+              </p>
+              <p className="text-xs leading-relaxed">
+                Estes registros não compõem a DRE por enquanto. Confirme a natureza contábil antes de atribuir categorias.
+              </p>
+            </div>
+          </div>
+          <Link to="/dre-auditoria" className="inline-flex shrink-0 items-center rounded-lg border border-amber-500/40 px-3 py-2 text-xs font-semibold hover:bg-amber-100 dark:hover:bg-amber-900/40">
+            Revisar na Auditoria DRE
+          </Link>
+        </div>
+      )}
+
+      {uncategorizedQuery.isError && (
+        <p role="alert" className="text-xs text-muted-foreground">
+          Não foi possível verificar as pendências de classificação. Os valores da DRE permanecem disponíveis.
+        </p>
+      )}
 
       <Card className="glass-card">
         <CardHeader className="pb-2">

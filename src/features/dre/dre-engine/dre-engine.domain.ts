@@ -1,7 +1,8 @@
 /**
  * Motor puro da DRE (sem I/O).
  * Regras:
- *  - Receitas somam positivo; deduções/despesas somam positivo (representam abatimentos).
+ *  - Receitas operacionais, deduções e despesas usam valores positivos.
+ *  - Resultado financeiro é líquido: despesas positivas e receitas financeiras negativas.
  *  - Subtotais são derivados. Nunca somamos duas fontes para a mesma linha.
  *  - Contas patrimoniais são filtradas antes de entrar aqui.
  */
@@ -33,6 +34,20 @@ export function isStoredDreLine(line: string | null | undefined): line is Stored
   return !!line && STORED_LINES.includes(line as StoredLine);
 }
 
+/**
+ * Normaliza o sinal armazenado para a linha da DRE.
+ * Em resultado financeiro, despesa é positiva e receita financeira é negativa.
+ */
+export function signedDreAmount(
+  line: StoredLine,
+  kind: "revenue" | "expense",
+  amountCents: number,
+): number {
+  return line === "resultado_financeiro" && kind === "revenue"
+    ? -amountCents
+    : amountCents;
+}
+
 /** Agrupa lançamentos por linha da DRE + mês (regime de competência). */
 export function aggregateByDreLine(rows: readonly DreCompetenciaRow[]): Record<StoredLine, DreMonthRow> {
   const acc = STORED_LINES.reduce(
@@ -50,8 +65,12 @@ export function aggregateByDreLine(rows: readonly DreCompetenciaRow[]): Record<S
     if (!isStoredDreLine(line)) continue;
     const idx = monthIndex(r.competencia);
     const bucket = acc[line];
-    bucket.monthly[idx] += r.amount_cents;
-    bucket.total += r.amount_cents;
+    // Resultado financeiro é uma linha líquida: juros/tarifas pagos reduzem
+    // o resultado; juros recebidos aumentam o resultado (valor negativo na linha
+    // que será subtraída do EBIT em buildDreMatrix).
+    const signedAmount = signedDreAmount(line, r.kind, r.amount_cents);
+    bucket.monthly[idx] += signedAmount;
+    bucket.total += signedAmount;
   }
   return acc;
 }
@@ -81,8 +100,8 @@ export function buildDreMatrix(stored: Record<StoredLine, DreMonthRow>): DreMatr
   );
   const depreciacao = clone(stored.depreciacao);
   const ebit = subtract(ebitda, depreciacao);
-  const resultado_financeiro = clone(stored.resultado_financeiro); // pode ser +/-
-  // Somar resultado financeiro (positivo receita, negativo despesa). Armazenado como "abatimento" (positivo = despesa).
+  const resultado_financeiro = clone(stored.resultado_financeiro); // positivo = despesa líquida; negativo = receita líquida
+  // O resultado financeiro líquido é subtraído do EBIT para chegar ao LAIR.
   const lair: DreMonthRow = {
     monthly: ebit.monthly.map((v, i) => v - resultado_financeiro.monthly[i]),
     total: 0,

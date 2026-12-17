@@ -34,7 +34,7 @@ export type AccountClass =
   | "non_operating"
   | "balance_sheet";
 
-/** Linhas armazenadas (valores absolutos, em centavos). Subtotais são calculados. */
+/** Linhas armazenadas em centavos; resultado_financeiro é líquido (despesa +, receita -). Subtotais são calculados. */
 export type StoredLine =
   | "receita_bruta"
   | "deducoes"

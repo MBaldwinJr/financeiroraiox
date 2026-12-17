@@ -188,9 +188,10 @@ export function DashboardPage() {
       <FilterBar appearance="light" />
       {basis === "cash" && (
         <p className="rounded-xl border border-blue-100 bg-white p-3 text-xs leading-5 text-slate-600">
-          <strong className="text-slate-800">Caixa no Dashboard:</strong> visão gerencial de resultado
-          com base nas liquidações, não fluxo bancário completo. Pagamentos patrimoniais a fornecedores
-          não são despesas adicionais na DRE; veja essas saídas na aba Fluxo de Caixa.
+          <strong className="text-slate-800">Caixa no Dashboard:</strong> entradas operacionais e pagamentos
+          registrados por liquidação, sem conciliação bancária. Pagamentos a fornecedores são saídas no caixa,
+          mas não despesas adicionais na DRE. O CMV não é descontado duas vezes; outros movimentos
+          patrimoniais podem ser consultados na aba Fluxo de Caixa.
         </p>
       )}
       {query.isFetching && (
@@ -216,23 +217,23 @@ export function DashboardPage() {
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard noData={!hasPeriodData}
-          label="Receita Bruta"
+          label={basis === "cash" ? "Recebimentos operacionais" : "Receita Bruta"}
           value={kpis.grossRevenue}
           prev={hasPeriodData ? kpis.prev?.revenue : undefined}
           icon={TrendingUp}
           accent="success"
           sparkline={!isMonth && hasPeriodData ? sparkRev : undefined}
         />
-        <KpiCard noData={!hasPeriodData} label="CMV" value={kpis.cmv} icon={ShoppingCart} accent="warning" />
+        <KpiCard noData={!hasPeriodData} label={basis === "cash" ? "CMV (não é saída de caixa)" : "CMV"} value={kpis.cmv} icon={ShoppingCart} accent="warning" />
         <KpiCard noData={!hasPeriodData}
-          label="Lucro Bruto (gerencial)"
+          label={basis === "cash" ? "Recebimentos antes de pagamentos" : "Lucro Bruto (gerencial)"}
           value={kpis.grossProfit}
           icon={PiggyBank}
           accent="info"
           sparkline={!isMonth && hasPeriodData ? sparkGrossProfit : undefined}
         />
         <KpiCard noData={!hasPeriodData}
-          label="Total Despesas"
+          label={basis === "cash" ? "Pagamentos registrados (sem CMV)" : "Total Despesas"}
           value={kpis.totalExpenses}
           prev={hasPeriodData ? kpis.prev?.expense : undefined}
           icon={TrendingDown}
@@ -246,13 +247,13 @@ export function DashboardPage() {
           accent="success"
         />
         <KpiCard noData={!hasPeriodData}
-          label="Resultado Operacional"
+          label={basis === "cash" ? "Movimento operacional registrado" : "Resultado Operacional"}
           value={kpis.operatingResult}
           icon={CircleDollarSign}
           accent={kpis.operatingResult >= 0 ? "success" : "danger"}
         />
         <KpiCard noData={!hasPeriodData}
-          label="Lucro Líquido (gerencial)"
+          label={basis === "cash" ? "Recebimentos menos pagamentos" : "Lucro Líquido (gerencial)"}
           value={kpis.netProfit}
           prev={hasPeriodData ? kpis.prev?.netProfit : undefined}
           icon={Receipt}
@@ -260,7 +261,7 @@ export function DashboardPage() {
           sparkline={!isMonth && hasPeriodData ? sparkProfit : undefined}
         />
         <KpiCard noData={!hasPeriodData}
-          label="Margem"
+          label={basis === "cash" ? "Saldo / recebimentos" : "Margem"}
           value={kpis.margin}
           icon={Percent}
           format="percent"
@@ -273,7 +274,7 @@ export function DashboardPage() {
       <section className="grid gap-4 lg:grid-cols-3">
         <Card className="glass-card lg:col-span-2">
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium">Receita x Despesas sem CMV — {range.year}</CardTitle>
+            <CardTitle className="text-sm font-medium">{basis === "cash" ? "Recebimentos x Pagamentos sem CMV" : "Receita x Despesas sem CMV"} — {range.year}</CardTitle>
             {isMonth && <p className="mt-1 text-xs text-slate-500">Visão de janeiro a dezembro · indicadores acima: {periodLabel}</p>}
           </CardHeader>
           <CardContent className="h-72">
@@ -343,14 +344,14 @@ export function DashboardPage() {
       <section className="grid gap-4 lg:grid-cols-3">
         <Card className="glass-card lg:col-span-2">
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium">Evolução do resultado gerencial</CardTitle>
+            <CardTitle className="text-sm font-medium">{basis === "cash" ? "Evolução do movimento líquido registrado" : "Evolução do resultado gerencial"}</CardTitle>
           </CardHeader>
           <CardContent className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart
                 data={monthly.map((m, i) => ({
                   month: MONTH_LABELS[i],
-                  Lucro: fromCents(m.revenue - m.expense),
+                  Resultado: fromCents(m.revenue - m.expense),
                 }))}
               >
                 <CartesianGrid strokeDasharray="3 3" stroke="#e8eef8" />
@@ -366,7 +367,7 @@ export function DashboardPage() {
                 />
                 <Line
                   type="monotone"
-                  dataKey="Lucro"
+                  dataKey="Resultado"
                   stroke="#4f46e5"
                   strokeWidth={2.5}
                   dot={{ r: 3 }}
