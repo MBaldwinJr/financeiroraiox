@@ -96,6 +96,7 @@ test("sugere comissão, juros, empréstimo recebido e devolução sem reclassifi
   const categories = [
     { id: "commission", name: "Comissões", kind: "expense", account_class: "selling_expense", dre_line: "despesa_comercial", is_balance_sheet: false },
     { id: "financial", name: "Despesas Financeiras", kind: "expense", account_class: "financial_result", dre_line: "resultado_financeiro", is_balance_sheet: false },
+    { id: "financial-income", name: "Receitas Financeiras", kind: "revenue", account_class: "financial_result", dre_line: "resultado_financeiro", is_balance_sheet: false },
     { id: "loan-in", name: "Empréstimos Recebidos", kind: "revenue", account_class: "balance_sheet", dre_line: "nao_aplicavel", is_balance_sheet: true },
     { id: "loan-return", name: "Devolução de Empréstimos", kind: "revenue", account_class: "balance_sheet", dre_line: "nao_aplicavel", is_balance_sheet: true },
   ];
@@ -114,6 +115,14 @@ test("sugere comissão, juros, empréstimo recebido e devolução sem reclassifi
   }, categories);
   assert.equal(interest.categoryId, "financial");
   assert.equal(interest.reason, "financial_interest");
+
+  const interestIncome = suggestions.suggestTransactionCategory({
+    kind: "revenue",
+    description: "JUROS RECEBIDOS APLICACAO",
+    category: { id: "other-revenue", name: "Outras Receitas", account_class: "revenue", is_balance_sheet: false },
+  }, categories);
+  assert.equal(interestIncome.categoryId, "financial-income");
+  assert.equal(suggestions.semanticAuditReason(interestIncome), "possivel_receita_financeira_fora_financeiro");
 
   const loanProceeds = suggestions.suggestTransactionCategory({
     kind: "revenue",
