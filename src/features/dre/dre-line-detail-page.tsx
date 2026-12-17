@@ -61,6 +61,12 @@ export function DreLineDetailPage({ line }: Props) {
             Total da linha: <span className="font-semibold text-foreground">{formatBRL(grandTotal)}</span>
             {" · "}{query.data?.transactions.length ?? 0} lançamentos
           </p>
+          {line === "resultado_financeiro" && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              Juros e encargos pagos aparecem positivos; receitas financeiras aparecem negativas,
+              compondo o resultado financeiro líquido da DRE.
+            </p>
+          )}
         </div>
       </header>
 
@@ -117,6 +123,7 @@ export function DreLineDetailPage({ line }: Props) {
                 <thead className="sticky top-0 border-b border-border bg-secondary/60 uppercase text-muted-foreground">
                   <tr>
                     <th className="px-3 py-2 text-left font-medium">Competência</th>
+                    <th className="px-3 py-2 text-left font-medium">Tipo</th>
                     <th className="px-3 py-2 text-left font-medium">Categoria</th>
                     <th className="px-3 py-2 text-left font-medium">Descrição</th>
                     <th className="px-3 py-2 text-left font-medium">Fornecedor/Cliente</th>
@@ -127,6 +134,7 @@ export function DreLineDetailPage({ line }: Props) {
                   {filteredTx.slice(0, 1000).map((t) => (
                     <tr key={t.id} className="border-b border-border/60">
                       <td className="px-3 py-2 numeric">{t.competencia}</td>
+                      <td className="px-3 py-2">{t.kind === "revenue" ? "Receita" : "Despesa"}</td>
                       <td className="px-3 py-2">{t.category_name ?? "—"}</td>
                       <td className="px-3 py-2">{t.description ?? "—"}</td>
                       <td className="px-3 py-2 text-muted-foreground">{t.party_name ?? "—"}</td>
