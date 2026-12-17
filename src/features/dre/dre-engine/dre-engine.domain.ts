@@ -34,6 +34,20 @@ export function isStoredDreLine(line: string | null | undefined): line is Stored
   return !!line && STORED_LINES.includes(line as StoredLine);
 }
 
+/**
+ * Normaliza o sinal armazenado para a linha da DRE.
+ * Em resultado financeiro, despesa é positiva e receita financeira é negativa.
+ */
+export function signedDreAmount(
+  line: StoredLine,
+  kind: "revenue" | "expense",
+  amountCents: number,
+): number {
+  return line === "resultado_financeiro" && kind === "revenue"
+    ? -amountCents
+    : amountCents;
+}
+
 /** Agrupa lançamentos por linha da DRE + mês (regime de competência). */
 export function aggregateByDreLine(rows: readonly DreCompetenciaRow[]): Record<StoredLine, DreMonthRow> {
   const acc = STORED_LINES.reduce(
@@ -54,10 +68,7 @@ export function aggregateByDreLine(rows: readonly DreCompetenciaRow[]): Record<S
     // Resultado financeiro é uma linha líquida: juros/tarifas pagos reduzem
     // o resultado; juros recebidos aumentam o resultado (valor negativo na linha
     // que será subtraída do EBIT em buildDreMatrix).
-    const signedAmount =
-      line === "resultado_financeiro" && r.kind === "revenue"
-        ? -r.amount_cents
-        : r.amount_cents;
+    const signedAmount = signedDreAmount(line, r.kind, r.amount_cents);
     bucket.monthly[idx] += signedAmount;
     bucket.total += signedAmount;
   }
