@@ -1,7 +1,8 @@
 /**
  * Motor puro da DRE (sem I/O).
  * Regras:
- *  - Receitas somam positivo; deduções/despesas somam positivo (representam abatimentos).
+ *  - Receitas operacionais, deduções e despesas usam valores positivos.
+ *  - Resultado financeiro é líquido: despesas positivas e receitas financeiras negativas.
  *  - Subtotais são derivados. Nunca somamos duas fontes para a mesma linha.
  *  - Contas patrimoniais são filtradas antes de entrar aqui.
  */
@@ -50,8 +51,15 @@ export function aggregateByDreLine(rows: readonly DreCompetenciaRow[]): Record<S
     if (!isStoredDreLine(line)) continue;
     const idx = monthIndex(r.competencia);
     const bucket = acc[line];
-    bucket.monthly[idx] += r.amount_cents;
-    bucket.total += r.amount_cents;
+    // Resultado financeiro é uma linha líquida: juros/tarifas pagos reduzem
+    // o resultado; juros recebidos aumentam o resultado (valor negativo na linha
+    // que será subtraída do EBIT em buildDreMatrix).
+    const signedAmount =
+      line === "resultado_financeiro" && r.kind === "revenue"
+        ? -r.amount_cents
+        : r.amount_cents;
+    bucket.monthly[idx] += signedAmount;
+    bucket.total += signedAmount;
   }
   return acc;
 }
