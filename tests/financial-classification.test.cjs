@@ -55,6 +55,15 @@ test("resultado financeiro líquido subtrai juros pagos e soma juros recebidos",
   assert.equal(matrix.lair.total, 93000);
 });
 
+test("sinal financeiro compartilhado também é usado pelo detalhe da linha", () => {
+  assert.equal(dreEngine.signedDreAmount("resultado_financeiro", "expense", 10000), 10000);
+  assert.equal(dreEngine.signedDreAmount("resultado_financeiro", "revenue", 3000), -3000);
+  assert.equal(dreEngine.signedDreAmount("receita_bruta", "revenue", 3000), 3000);
+
+  const breakdown = fs.readFileSync(path.join(root, "src/features/dre/dre-line.functions.ts"), "utf8");
+  assert.match(breakdown, /signedDreAmount\(data\.line, r\.kind, r\.amount_cents\)/);
+});
+
 test("empréstimo recebido ou devolvido é patrimonial e não entra na DRE", () => {
   const result = dreEngine.aggregateByDreLine([
     {
@@ -139,6 +148,13 @@ test("auditoria carrega categorias da mesma empresa e mantém as sugestões sem 
   assert.match(auditHandler, /suggestTransactionCategory/);
   assert.match(auditHandler, /semanticAuditReason/);
   assert.doesNotMatch(auditHandler, /\.update\(|\.insert\(|\.delete\(/);
+});
+
+test("detalhe da linha financeira informa e exibe o sinal líquido", () => {
+  const page = fs.readFileSync(path.join(root, "src/features/dre/dre-line-detail-page.tsx"), "utf8");
+  assert.match(page, /line === "resultado_financeiro"/);
+  assert.match(page, /t\.kind === "revenue" \? "Receita" : "Despesa"/);
+  assert.match(page, /formatBRL\(t\.amount_cents\)/);
 });
 
 test("criação de categoria grava classe, linha contábil e sinal patrimonial", () => {
