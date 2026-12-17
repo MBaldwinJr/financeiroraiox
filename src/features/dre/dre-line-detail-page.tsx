@@ -94,7 +94,7 @@ export function DreLineDetailPage({ line }: Props) {
                     <td className="px-4 py-2 text-right numeric">{t.count}</td>
                     <td className="px-4 py-2 text-right numeric font-medium">{formatBRL(t.total)}</td>
                     <td className="px-4 py-2 text-right numeric text-muted-foreground">
-                      {grandTotal > 0 ? ((t.total / grandTotal) * 100).toFixed(1) : "0.0"}%
+                      {grandTotal !== 0 ? `${((t.total / grandTotal) * 100).toFixed(1)}%` : "—"}
                     </td>
                   </tr>
                 ))}
