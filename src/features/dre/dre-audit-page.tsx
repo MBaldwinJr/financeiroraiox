@@ -53,7 +53,8 @@ const REASON_LABELS: Record<DreAuditIssue["reason"], string> = {
   conta_patrimonial_em_dre: "Conta patrimonial (excluída da DRE)",
   duplicidade_detectada: "Duplicidade detectada",
   possivel_comissao_fora_comercial: "Comissão fora de despesas comerciais",
-  possivel_juros_fora_financeiro: "Juros fora do resultado financeiro",
+  possivel_juros_fora_financeiro: "Juros pagos fora do resultado financeiro",
+  possivel_receita_financeira_fora_financeiro: "Juros recebidos fora do resultado financeiro",
   possivel_emprestimo_como_receita: "Empréstimo classificado como receita",
   possivel_devolucao_emprestimo_como_receita: "Devolução de empréstimo classificada como receita",
 };
@@ -67,6 +68,7 @@ const REASON_TONE: Record<DreAuditIssue["reason"], "critical" | "warning" | "inf
   duplicidade_detectada: "critical",
   possivel_comissao_fora_comercial: "warning",
   possivel_juros_fora_financeiro: "critical",
+  possivel_receita_financeira_fora_financeiro: "warning",
   possivel_emprestimo_como_receita: "critical",
   possivel_devolucao_emprestimo_como_receita: "critical",
 };
@@ -87,7 +89,9 @@ const REASON_HINTS: Record<DreAuditIssue["reason"], string> = {
   possivel_comissao_fora_comercial:
     "A descrição indica comissão, mas a categoria atual não representa despesa comercial. Confira o documento e o beneficiário antes de reclassificar.",
   possivel_juros_fora_financeiro:
-    "A descrição indica juros, mas a categoria atual não é de resultado financeiro. Separe juros e tarifas do principal do empréstimo; confirme que o valor não mistura principal e encargos.",
+    "A descrição indica juros pagos, mas a categoria atual não é de resultado financeiro. Separe juros e tarifas do principal do empréstimo; confirme que o valor não mistura principal e encargos.",
+  possivel_receita_financeira_fora_financeiro:
+    "A descrição indica juros recebidos, mas a categoria atual não é receita financeira. Confira se o valor é rendimento/juros e não devolução de principal.",
   possivel_emprestimo_como_receita:
     "A descrição indica aporte/recebimento de empréstimo classificado como receita. O principal recebido é passivo, não faturamento. Confira contrato e extrato antes de reclassificar.",
   possivel_devolucao_emprestimo_como_receita:
