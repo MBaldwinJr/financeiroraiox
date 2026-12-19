@@ -22,7 +22,7 @@ jobs:
       - name: Refresh Bun lockfile
         run: bun install --lockfile-only
       - name: Refresh npm lockfile
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund --legacy-peer-deps
       - name: Commit lockfile updates
         run: |
           git config user.name "github-actions[bot]"
