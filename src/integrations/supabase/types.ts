@@ -599,6 +599,87 @@ export type Database = {
           },
         ]
       }
+      transaction_reclassification_history: {
+        Row: {
+          amount_cents: number
+          changed_at: string
+          changed_by: string | null
+          changed_by_email: string | null
+          changed_by_name: string | null
+          company_id: string
+          competencia: string | null
+          id: string
+          kind: Database["public"]["Enums"]["tx_kind"]
+          new_account_class: string | null
+          new_category_id: string | null
+          new_category_name: string | null
+          new_dre_group: string | null
+          new_dre_line: string | null
+          new_is_balance_sheet: boolean | null
+          previous_account_class: string | null
+          previous_category_id: string | null
+          previous_category_name: string | null
+          previous_dre_group: string | null
+          previous_dre_line: string | null
+          previous_is_balance_sheet: boolean | null
+          transaction_date: string
+          transaction_description: string
+          transaction_id: string
+        }
+        Insert: {
+          amount_cents: number
+          changed_at?: string
+          changed_by?: string | null
+          changed_by_email?: string | null
+          changed_by_name?: string | null
+          company_id: string
+          competencia?: string | null
+          id?: string
+          kind: Database["public"]["Enums"]["tx_kind"]
+          new_account_class?: string | null
+          new_category_id?: string | null
+          new_category_name?: string | null
+          new_dre_group?: string | null
+          new_dre_line?: string | null
+          new_is_balance_sheet?: boolean | null
+          previous_account_class?: string | null
+          previous_category_id?: string | null
+          previous_category_name?: string | null
+          previous_dre_group?: string | null
+          previous_dre_line?: string | null
+          previous_is_balance_sheet?: boolean | null
+          transaction_date: string
+          transaction_description: string
+          transaction_id: string
+        }
+        Update: {
+          amount_cents?: number
+          changed_at?: string
+          changed_by?: string | null
+          changed_by_email?: string | null
+          changed_by_name?: string | null
+          company_id?: string
+          competencia?: string | null
+          id?: string
+          kind?: Database["public"]["Enums"]["tx_kind"]
+          new_account_class?: string | null
+          new_category_id?: string | null
+          new_category_name?: string | null
+          new_dre_group?: string | null
+          new_dre_line?: string | null
+          new_is_balance_sheet?: boolean | null
+          previous_account_class?: string | null
+          previous_category_id?: string | null
+          previous_category_name?: string | null
+          previous_dre_group?: string | null
+          previous_dre_line?: string | null
+          previous_is_balance_sheet?: boolean | null
+          transaction_date?: string
+          transaction_description?: string
+          transaction_id?: string
+        }
+        Relationships: []
+      }
       transactions: {
         Row: {
           amount_cents: number

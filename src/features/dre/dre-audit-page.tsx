@@ -36,6 +36,7 @@ import { listCategories } from "@/features/catalog/catalog.functions";
 import type { ClassificationGap } from "./dre-audit.domain";
 import { ClassificationGapDetails } from "./classification-gap-details";
 import { AuditReassignmentPreview } from "./audit-reassignment-preview";
+import { TransactionReclassificationHistory } from "./transaction-reclassification-history";
 import {
   fillMissingCompetencia,
   getDreAudit,
@@ -236,6 +237,8 @@ export function DreAuditPage() {
           </Button>
         </div>
       )}
+
+      {companyId && <TransactionReclassificationHistory companyId={companyId} />}
 
       {data && (
         <>
