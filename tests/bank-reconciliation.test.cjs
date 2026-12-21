@@ -34,7 +34,7 @@ test("tabelas de extrato exigem RLS e não concedem acesso anônimo", () => {
 
 test("conciliação impede vincular o mesmo lançamento a duas movimentações", () => {
   assert.match(migration, /unique index if not exists bank_statement_entries_one_match_per_transaction/i);
-  assert.match(migration, /fee_transaction_id uuid references public\\.transactions/i);
+  assert.match(migration, /fee_transaction_id uuid references public\.transactions/i);
   assert.match(migration, /fee_amount_cents bigint not null default 0/i);
   assert.match(migration, /matched_transaction_id is null[\s\S]*?t\.company_id = bank_statement_entries\.company_id/i);
 });
@@ -61,7 +61,7 @@ test("taxas são classificadas e podem ser comparadas com base bruta e taxa cont
   assert.match(functions, /fee_base_amount_cents/);
   assert.match(functions, /expected_rate_bps/);
   assert.match(functions, /matchBankStatementEntryWithFee/);
-  assert.match(functions, /stableUuid\\("bank-statement-fee:" \\+ entry\\.id\\)/);
+  assert.match(functions, /stableUuid\("bank-statement-fee:" \+ entry\.id\)/);
 });
 
 test("importação e conciliação usam sessão autenticada e validam empresa/conta", () => {
