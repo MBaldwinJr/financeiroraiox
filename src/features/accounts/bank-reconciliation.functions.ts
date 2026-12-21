@@ -241,6 +241,8 @@ interface StatementEntryRow {
   balance_cents: number | null;
   fee_type: string | null;
   fee_provider: string | null;
+  fee_amount_cents: number;
+  fee_transaction_id: string | null;
   fee_base_amount_cents: number | null;
   expected_rate_bps: number | null;
   reconciliation_status: string;
@@ -287,7 +289,7 @@ export const listBankStatementEntries = createServerFn({ method: "POST" })
 
     const entries = await fetchAllRows<StatementEntryRow>((from, to) =>
       client.from("bank_statement_entries")
-        .select("id,import_id,posted_at,description,amount_cents,external_id,reference,balance_cents,fee_type,fee_provider,fee_base_amount_cents,expected_rate_bps,reconciliation_status,matched_transaction_id,match_confidence,match_method,matched_at")
+        .select("id,import_id,posted_at,description,amount_cents,external_id,reference,balance_cents,fee_type,fee_provider,fee_amount_cents,fee_transaction_id,fee_base_amount_cents,expected_rate_bps,reconciliation_status,matched_transaction_id,match_confidence,match_method,matched_at")
         .eq("company_id", data.companyId)
         .eq("bank_account_id", data.bankAccountId)
         .eq("import_id", data.importId)
@@ -390,6 +392,8 @@ export const matchBankStatementEntry = createServerFn({ method: "POST" })
       matched_transaction_id: data.transactionId,
       match_confidence: 100,
       match_method: "manual",
+      fee_transaction_id: null,
+      fee_amount_cents: 0,
       matched_at: new Date().toISOString(),
       matched_by: context.userId,
     }).eq("id", data.entryId).eq("company_id", data.companyId);
