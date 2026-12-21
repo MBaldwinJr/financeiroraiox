@@ -100,9 +100,9 @@ export function ImportDiagnostic({ jobId, companyId }: Props) {
         <div className="flex flex-wrap gap-2 text-xs">
           <Badge variant="outline">PDF bruto: {importedCount} linhas · {formatBRL(totalImportCents)}</Badge>
           <Badge variant="outline">
-            Duplicados no PDF: {duplicateImportRows} linhas · {formatBRL(duplicateImportCents)}
+            Linhas potencialmente repetidas: {duplicateImportRows} · {formatBRL(duplicateImportCents)}
           </Badge>
-          <Badge variant="outline">Base líquida do DRE: {formatBRL(netImportCents)}</Badge>
+          <Badge variant="outline">Simulação sem repetições: {formatBRL(netImportCents)}</Badge>
           <Badge variant="outline">Encontradas no sistema: {matchedCount}</Badge>
         </div>
 
@@ -143,8 +143,9 @@ export function ImportDiagnostic({ jobId, companyId }: Props) {
               </table>
             </div>
             <p className="mt-2 text-[11px] text-muted-foreground">
-              O total bruto do PDF inclui essas repetições. A importação grava uma única vez cada
-              lançamento idêntico; por isso o DRE usa a base líquida.
+              O total do PDF inclui essas repetições. Elas podem ser movimentos legítimos distintos
+              e são preservadas por ocorrência na importação. A simulação acima não representa
+              automaticamente o resultado da DRE. Confira os documentos antes de excluir algo.
             </p>
           </div>
         )}
