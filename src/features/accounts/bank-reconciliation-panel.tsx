@@ -197,7 +197,7 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
     onError: (error) => toast.error(error instanceof Error ? error.message : "Falha ao desfazer conciliação."),
   });
   const createTxMut = useMutation({
-    mutationFn: (input: { entryId: string; categoryId: string | null }) =>
+    mutationFn: (input: { entryId: string; categoryId: string }) =>
       createTransactionFn({ data: { companyId, entryId: input.entryId, categoryId: input.categoryId } }),
     onSuccess: () => {
       invalidate();
@@ -486,7 +486,7 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
                                       </SelectContent>
                                     </Select>
                                     <div className="flex flex-wrap gap-1">
-                                      <Button size="sm" variant="outline" disabled={createTxMut.isPending} onClick={() => createTxMut.mutate({ entryId: entry.id, categoryId: categoryId || null })}>
+                                      <Button size="sm" variant="outline" disabled={createTxMut.isPending || !categoryId} onClick={() => createTxMut.mutate({ entryId: entry.id, categoryId })}>
                                         <PlusCircle className="mr-1 h-3 w-3" /> Criar lançamento
                                       </Button>
                                       <Button size="sm" variant="ghost" onClick={() => ignoreMut.mutate(entry.id)} disabled={ignoreMut.isPending}>Ignorar</Button>
