@@ -107,6 +107,7 @@ export type Database = {
           credit_total_cents?: number
           debit_total_cents?: number
           entries_count?: number
+          duplicate_count?: number
           error?: string | null
           file_format?: string
           file_name?: string
@@ -201,6 +202,8 @@ export type Database = {
           external_id?: string | null
           fee_base_amount_cents?: number | null
           fee_provider?: string | null
+          fee_amount_cents?: number
+          fee_transaction_id?: string | null
           fee_type?: string | null
           fingerprint?: string
           id?: string
