@@ -414,14 +414,40 @@ export const unmatchBankStatementEntry = createServerFn({ method: "POST" })
     z.object({ companyId: z.string().uuid(), entryId: z.string().uuid() }).parse(input),
   )
   .handler(async ({ context, data }) => {
-    const { error } = await context.supabase.from("bank_statement_entries").update({
+    const client = context.supabase;
+    const { data: entry, error: readError } = await client
+      .from("bank_statement_entries")
+      .select("id,amount_cents,fee_transaction_id")
+      .eq("id", data.entryId)
+      .eq("company_id", data.companyId)
+      .single();
+    if (readError || !entry) throw new Error("Movimentação do extrato não encontrada.");
+
+    if (entry.fee_transaction_id) {
+      const { error: feeDeleteError } = await client.from("transactions").update({
+        deleted_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }).eq("id", entry.fee_transaction_id).eq("company_id", data.companyId).is("deleted_at", null);
+      if (feeDeleteError) throw new Error("Não foi possível estornar a taxa gerada: " + feeDeleteError.message);
+    }
+
+    const update: Record<string, unknown> = {
       reconciliation_status: "unmatched",
       matched_transaction_id: null,
+      fee_transaction_id: null,
+      fee_amount_cents: 0,
       match_confidence: null,
       match_method: null,
       matched_at: null,
       matched_by: null,
-    }).eq("id", data.entryId).eq("company_id", data.companyId);
+    };
+    if (entry.fee_transaction_id && entry.amount_cents > 0) {
+      update.fee_type = null;
+      update.fee_base_amount_cents = null;
+      update.expected_rate_bps = null;
+    }
+    const { error } = await client.from("bank_statement_entries").update(update)
+      .eq("id", data.entryId).eq("company_id", data.companyId);
     if (error) throw new Error(error.message);
     return { unmatched: true };
   });
