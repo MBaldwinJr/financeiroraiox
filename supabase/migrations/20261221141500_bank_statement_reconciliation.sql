@@ -155,10 +155,10 @@ create policy bank_statement_entries_member_update
     )
   );
 
+revoke all on public.bank_statement_imports from anon, authenticated;
+revoke all on public.bank_statement_entries from anon, authenticated;
 grant select, insert, update on public.bank_statement_imports to authenticated;
 grant select, insert, update on public.bank_statement_entries to authenticated;
-revoke all on public.bank_statement_imports from anon;
-revoke all on public.bank_statement_entries from anon;
 
 comment on table public.bank_statement_imports is
   'Metadados de extratos bancários importados; arquivo identificado por SHA-256 por conta.';
