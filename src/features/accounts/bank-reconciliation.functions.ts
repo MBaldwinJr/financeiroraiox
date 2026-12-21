@@ -233,6 +233,7 @@ export const listBankStatementImports = createServerFn({ method: "POST" })
 interface StatementEntryRow {
   id: string;
   import_id: string;
+  bank_account_id: string;
   posted_at: string;
   description: string;
   amount_cents: number;
@@ -289,7 +290,7 @@ export const listBankStatementEntries = createServerFn({ method: "POST" })
 
     const entries = await fetchAllRows<StatementEntryRow>((from, to) =>
       client.from("bank_statement_entries")
-        .select("id,import_id,posted_at,description,amount_cents,external_id,reference,balance_cents,fee_type,fee_provider,fee_amount_cents,fee_transaction_id,fee_base_amount_cents,expected_rate_bps,reconciliation_status,matched_transaction_id,match_confidence,match_method,matched_at")
+        .select("id,import_id,bank_account_id,posted_at,description,amount_cents,external_id,reference,balance_cents,fee_type,fee_provider,fee_amount_cents,fee_transaction_id,fee_base_amount_cents,expected_rate_bps,reconciliation_status,matched_transaction_id,match_confidence,match_method,matched_at")
         .eq("company_id", data.companyId)
         .eq("bank_account_id", data.bankAccountId)
         .eq("import_id", data.importId)
