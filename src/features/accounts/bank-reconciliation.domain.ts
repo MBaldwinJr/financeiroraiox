@@ -63,14 +63,14 @@ export function findStatementMatchSuggestions(
     .map((transaction) => {
       const days = dateDistanceDays(entry.posted_at, transaction.date);
       const similarity = descriptionSimilarity(entry.description, transaction.description);
-      const score = days > 3 ? 0 : Math.max(0, 90 - days * 12 + Math.round(similarity * 10));
+      const score = days > 30 ? 0 : Math.max(0, 90 - days * 2 + Math.round(similarity * 10));
       return {
         transaction,
         score,
-        reason: days === 0 ? "Mesmo dia e valor" : days === 1 ? "Valor igual, data próxima" : "Valor igual, até 3 dias de diferença",
+        reason: days === 0 ? "Mesmo dia e valor" : days === 1 ? "Valor igual, data próxima" : days <= 3 ? "Valor igual, até 3 dias de diferença" : "Valor igual, data distante",
       };
     })
-    .filter((candidate) => candidate.score >= 65)
+    .filter((candidate) => candidate.score >= 30)
     .sort((a, b) => b.score - a.score || a.transaction.date.localeCompare(b.transaction.date))
     .slice(0, limit);
 }
