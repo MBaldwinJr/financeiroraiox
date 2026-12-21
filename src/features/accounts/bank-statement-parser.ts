@@ -95,7 +95,6 @@ export function classifyBankFee(description: string, amountCents: number): {
   feeType: BankFeeType | null;
   provider: string | null;
 } {
-  if (amountCents >= 0) return { feeType: null, provider: null };
   const value = normalize(description);
   const provider = value.includes("cielo") ? "Cielo"
     : value.includes("pagbank") || value.includes("pag seguro") ? "PagBank"
@@ -105,6 +104,7 @@ export function classifyBankFee(description: string, amountCents: number): {
     : value.includes("getnet") ? "Getnet"
     : value.includes("safrapay") ? "SafraPay"
     : null;
+  if (amountCents >= 0) return { feeType: null, provider };
   if (/\biof\b/.test(value)) return { feeType: "iof", provider };
   if (/antecipacao|antecipacao de recebiveis/.test(value)) return { feeType: "anticipation", provider };
   if (/mdr|taxa cartao|taxa credito|taxa debito|desconto cartao|desconto recebiveis|(?:cielo|pagbank|vero).*(?:taxa|tarifa|desconto)|(?:taxa|tarifa|desconto).*(?:cielo|pagbank|vero)/.test(value)) {
