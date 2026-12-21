@@ -3,6 +3,7 @@ export interface StatementMatchEntry {
   amount_cents: number;
   description: string;
   bank_account_id: string;
+  fee_provider?: string | null;
 }
 
 export interface StatementMatchTransaction {
@@ -18,6 +19,9 @@ export interface StatementMatchSuggestion {
   transaction: StatementMatchTransaction;
   score: number;
   reason: string;
+  requiresFee: boolean;
+  feeAmountCents: number;
+  feeRateBps: number;
 }
 
 export function normalizeBankText(value: string | null | undefined): string {
@@ -53,22 +57,50 @@ export function findStatementMatchSuggestions(
 ): StatementMatchSuggestion[] {
   const expectedKind = entry.amount_cents > 0 ? "revenue" : "expense";
   const amount = Math.abs(entry.amount_cents);
+  const providerDetected = Boolean(entry.fee_provider) ||
+    /cielo|pagbank|pag seguro|vero|rede|stone|getnet|safrapay/.test(normalizeBankText(entry.description));
+
   return transactions
-    .filter((transaction) =>
-      !reservedTransactionIds.has(transaction.id) &&
-      transaction.kind === expectedKind &&
-      transaction.amount_cents === amount &&
-      (!transaction.bank_account_id || transaction.bank_account_id === entry.bank_account_id),
-    )
+    .filter((transaction) => {
+      if (
+        reservedTransactionIds.has(transaction.id) ||
+        transaction.kind !== expectedKind ||
+        (transaction.bank_account_id && transaction.bank_account_id !== entry.bank_account_id)
+      ) return false;
+      const exact = transaction.amount_cents === amount;
+      const netSettlement = entry.amount_cents > 0 &&
+        transaction.kind === "revenue" &&
+        providerDetected &&
+        transaction.amount_cents > amount;
+      if (!exact && !netSettlement) return false;
+      if (netSettlement) {
+        const feeRate = (transaction.amount_cents - amount) / transaction.amount_cents;
+        if (feeRate <= 0 || feeRate > 0.3) return false;
+      }
+      return true;
+    })
     .map((transaction) => {
       const days = dateDistanceDays(entry.posted_at, transaction.date);
       const similarity = descriptionSimilarity(entry.description, transaction.description);
-      const score = days > 30 ? 0 : Math.max(0, 90 - days * 2 + Math.round(similarity * 10));
-      return {
-        transaction,
-        score,
-        reason: days === 0 ? "Mesmo dia e valor" : days === 1 ? "Valor igual, data próxima" : days <= 3 ? "Valor igual, até 3 dias de diferença" : "Valor igual, data distante",
-      };
+      const requiresFee = transaction.amount_cents > amount && entry.amount_cents > 0;
+      const feeAmountCents = requiresFee ? transaction.amount_cents - amount : 0;
+      const feeRateBps = requiresFee
+        ? Math.round((feeAmountCents / transaction.amount_cents) * 10_000)
+        : 0;
+      const feePenalty = requiresFee ? Math.round(feeRateBps / 1000) : 0;
+      const score = days > 30
+        ? 0
+        : Math.max(0, (requiresFee ? 82 : 90) - days * 2 + Math.round(similarity * 10) - feePenalty);
+      const reason = requiresFee
+        ? "Crédito líquido; possível taxa retida de " + (feeRateBps / 100).toFixed(2) + "%"
+        : days === 0
+          ? "Mesmo dia e valor"
+          : days === 1
+            ? "Valor igual, data próxima"
+            : days <= 3
+              ? "Valor igual, até 3 dias de diferença"
+              : "Valor igual, data distante";
+      return { transaction, score, reason, requiresFee, feeAmountCents, feeRateBps };
     })
     .filter((candidate) => candidate.score >= 30)
     .sort((a, b) => b.score - a.score || a.transaction.date.localeCompare(b.transaction.date))
