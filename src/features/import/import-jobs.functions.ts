@@ -1,5 +1,4 @@
 import { createServerFn } from "@tanstack/react-start";
-import { createHash } from "crypto";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { fetchAllRows } from "@/lib/supabase-paginate";
@@ -12,30 +11,6 @@ function normalizeText(s: string | null | undefined): string {
     .trim()
     .toLowerCase();
 }
-
-function fingerprintFor(
-  companyId: string,
-  r: {
-    date: string;
-    kind: "revenue" | "expense";
-    amountCents: number;
-    description: string;
-    docNumber?: string | null;
-    erpCode?: string | null;
-  },
-): string {
-  const key = [
-    companyId,
-    r.date,
-    r.kind,
-    r.amountCents,
-    normalizeText(r.description),
-    r.docNumber ?? "",
-    r.erpCode ?? "",
-  ].join("|");
-  return createHash("sha256").update(key).digest("hex");
-}
-
 
 const KINDS = ["revenue", "expense"] as const;
 
@@ -75,21 +50,8 @@ export const enqueueImportJob = createServerFn({ method: "POST" })
       .single();
     if (error) throw new Error(error.message);
 
-    // Fire-and-forget worker kick — do not block UI; cron also retries
-    const baseUrl =
-      process.env.PUBLIC_APP_URL ||
-      process.env.VITE_PUBLIC_APP_URL ||
-      `https://project--${process.env.SUPABASE_PROJECT_ID ?? ""}.lovable.app`;
-    try {
-      await fetch(`${baseUrl}/api/public/hooks/process-import-jobs`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jobId: row.id }),
-      }).catch(() => undefined);
-    } catch {
-      /* ignored — cron picks it up */
-    }
-
+    // O processamento será executado pelo cliente autenticado em lotes,
+    // sem dependência do antigo domínio Lovable ou da chave service_role.
     return { jobId: row.id as string };
   });
 
@@ -184,15 +146,27 @@ export const diagnoseImportJob = createServerFn({ method: "POST" })
       };
     }
 
-    const fps = rows.map((r) => ({ r, fp: fingerprintFor(job.company_id, r) }));
+    // Consultar tanto fingerprints legados quanto as ocorrências distintas
+    // gravadas pela importação ERP atual. Evita diagnóstico "0 encontrados"
+    // após a importação ter concluído corretamente.
+    const { fingerprintImportRows } = await import("./import-job-worker.domain");
+    const fps = fingerprintImportRows(job.company_id, rows).map((item) => ({
+      r: item.row,
+      fp: item.fingerprint,
+      legacyFp: item.legacyFingerprint,
+      occurrence: item.occurrence,
+    }));
     const fpToIntended = new Map<string, PayloadRow>();
-    fps.forEach(({ r, fp }) => fpToIntended.set(fp, r));
+    fps.forEach(({ r, fp, legacyFp, occurrence }) => {
+      fpToIntended.set(fp, r);
+      if (occurrence === 1) fpToIntended.set(legacyFp, r);
+    });
 
     const duplicateMap = new Map<string, DuplicateImportGroup>();
-    for (const { r, fp } of fps) {
-      const duplicate = duplicateMap.get(fp);
+    for (const { r, legacyFp } of fps) {
+      const duplicate = duplicateMap.get(legacyFp);
       if (!duplicate) {
-        duplicateMap.set(fp, {
+        duplicateMap.set(legacyFp, {
           date: r.date,
           description: r.description,
           amountCents: r.amountCents,
@@ -218,10 +192,11 @@ export const diagnoseImportJob = createServerFn({ method: "POST" })
       0,
     );
 
-    const allFps = [...new Set(fps.map((x) => x.fp))];
+    const allFps = [...new Set(fps.flatMap((x) => x.occurrence === 1
+      ? [x.fp, x.legacyFp] : [x.fp]))];
 
     // Pagination with IN() — chunk fingerprints to avoid URL limits
-    const CHUNK = 200;
+    const CHUNK = 80;
     const existing: ExistingTx[] = [];
     for (let i = 0; i < allFps.length; i += CHUNK) {
       const slice = allFps.slice(i, i + CHUNK);
@@ -317,4 +292,182 @@ export const recategorizeTransactions = createServerFn({ method: "POST" })
       .select("id");
     if (error) throw new Error(error.message);
     return { updated: updated?.length ?? 0 };
+  });
+
+/**
+ * Processa um lote do job com o JWT da sessão atual (RLS), sem service_role.
+ * O navegador solicita o próximo lote até a conclusão. Os fingerprints
+ * tornam a retomada idempotente mesmo após falha entre INSERT e progresso.
+ */
+const ProcessChunkInput = z.object({
+  companyId: z.string().uuid(),
+  jobId: z.string().uuid(),
+});
+const IMPORT_BATCH_SIZE = 100;
+const STALE_LOCK_MS = 90_000;
+
+export const processImportJobChunk = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => ProcessChunkInput.parse(input))
+  .handler(async ({ context, data }) => {
+    const client = context.supabase;
+    const { fingerprintImportRows } = await import("./import-job-worker.domain");
+
+    const { data: current, error: readError } = await client
+      .from("import_jobs")
+      .select("id,company_id,created_by,status,total,processed,inserted,duplicates,attempts,max_attempts,locked_at,payload")
+      .eq("id", data.jobId)
+      .eq("company_id", data.companyId)
+      .eq("created_by", context.userId)
+      .single();
+    if (readError || !current) {
+      throw new Error("Importação não encontrada ou sem permissão do responsável.");
+    }
+    if (current.status === "completed" || current.status === "failed") {
+      return { status: current.status, processed: current.processed, total: current.total };
+    }
+    if (current.attempts >= current.max_attempts) {
+      throw new Error("O limite de tentativas foi atingido. Verifique o erro do job.");
+    }
+
+    const lockTime = new Date().toISOString();
+    let claim = client.from("import_jobs")
+      .update({ status: "processing", locked_at: lockTime })
+      .eq("id", data.jobId)
+      .eq("company_id", data.companyId)
+      .eq("created_by", context.userId);
+    if (current.status === "pending") {
+      claim = claim.eq("status", "pending");
+    } else if (current.status === "processing") {
+      const stale = new Date(Date.now() - STALE_LOCK_MS).toISOString();
+      if (current.locked_at && new Date(current.locked_at).getTime() > Date.now() - STALE_LOCK_MS) {
+        return { status: "processing", processed: current.processed, total: current.total };
+      }
+      claim = claim.eq("status", "processing")
+        .lt("locked_at", stale);
+    } else {
+      throw new Error("Estado inválido do processamento.");
+    }
+
+    const { data: locked, error: claimError } = await claim.select("id").maybeSingle();
+    if (claimError) throw new Error(claimError.message);
+    if (!locked) {
+      return { status: "processing", processed: current.processed, total: current.total };
+    }
+
+    let processed = current.processed;
+    let inserted = current.inserted;
+    let duplicates = current.duplicates;
+    try {
+      const payload = z.object({ rows: z.array(RowSchema).min(1).max(20000) })
+        .parse(current.payload);
+      if (payload.rows.length !== current.total || processed < 0 || processed > payload.rows.length) {
+        throw new Error("O conteúdo da fila não corresponde à contagem registrada.");
+      }
+      const all = fingerprintImportRows(data.companyId, payload.rows);
+      const batch = all.slice(processed, processed + IMPORT_BATCH_SIZE);
+
+      const [{ data: categories, error: catError }, { data: parties, error: partyError }] =
+        await Promise.all([
+          client.from("categories").select("id,name,kind").eq("company_id", data.companyId),
+          client.from("parties").select("id,name").eq("company_id", data.companyId),
+        ]);
+      if (catError || partyError) {
+        throw new Error(catError?.message ?? partyError?.message ?? "Erro ao buscar cadastros.");
+      }
+      const catMap = new Map((categories ?? []).map((r) => [normalizeText(r.name), r]));
+      const partyMap = new Map((parties ?? []).map((r) => [normalizeText(r.name), r.id]));
+
+      const fps = [...new Set(batch.flatMap((item) =>
+        item.occurrence === 1
+          ? [item.fingerprint, item.legacyFingerprint]
+          : [item.fingerprint]))];
+      const existingSet = new Set<string>();
+      for (let i = 0; i < fps.length; i += 80) {
+        const { data: matches, error } = await client.from("transactions")
+          .select("fingerprint")
+          .eq("company_id", data.companyId)
+          .is("deleted_at", null)
+          .in("fingerprint", fps.slice(i, i + 80));
+        if (error) throw new Error(error.message);
+        for (const tx of matches ?? []) {
+          if (tx.fingerprint) existingSet.add(tx.fingerprint);
+        }
+      }
+
+      const toInsert = batch.filter((item) => {
+        if (existingSet.has(item.fingerprint) ||
+          (item.occurrence === 1 && existingSet.has(item.legacyFingerprint))) {
+          duplicates += 1;
+          return false;
+        }
+        return true;
+      });
+      const newRows = toInsert.map(({ row, fingerprint }) => {
+        const cat = row.categoryName ? catMap.get(normalizeText(row.categoryName)) : undefined;
+        // Não atribuir categoria do tipo contrário, mesmo com nome coincidente.
+        const categoryId = cat && cat.kind === row.kind ? cat.id : null;
+        return {
+          company_id: data.companyId,
+          date: row.date,
+          competencia: row.date,
+          description: row.description,
+          amount_cents: row.amountCents,
+          kind: row.kind,
+          category_id: categoryId,
+          party_id: row.partyName ? partyMap.get(normalizeText(row.partyName)) ?? null : null,
+          status: "paid" as const,
+          paid_at: row.date,
+          notes: row.notes ?? null,
+          fingerprint,
+          created_by: context.userId,
+        };
+      });
+      if (newRows.length) {
+        const { error } = await client.from("transactions").insert(newRows);
+        if (!error) {
+          inserted += newRows.length;
+        } else if (error.code === "23505") {
+          // Em uma corrida, a constraint parcial pode rejeitar o lote inteiro.
+          // Repetir um registro por vez para contar inseridos e duplicados
+          // corretamente, preservando idempotência.
+          for (const row of newRows) {
+            const { error: singleError } = await client.from("transactions").insert(row);
+            if (!singleError) inserted += 1;
+            else if (singleError.code === "23505") duplicates += 1;
+            else throw new Error(singleError.message);
+          }
+        } else {
+          throw new Error(error.message);
+        }
+      }
+
+      processed += batch.length;
+      const finished = processed === payload.rows.length;
+      const status = finished ? "completed" : "pending";
+      const { error: progressError } = await client.from("import_jobs")
+        .update({
+          status, processed, inserted, duplicates,
+          error: null, locked_at: null,
+        })
+        .eq("id", data.jobId)
+        .eq("company_id", data.companyId)
+        .eq("created_by", context.userId)
+        .eq("status", "processing");
+      if (progressError) throw new Error(progressError.message);
+      return { status, processed, total: payload.rows.length, inserted, duplicates };
+    } catch (error) {
+      const attempts = current.attempts + 1;
+      const status = attempts >= current.max_attempts ? "failed" : "pending";
+      const message = error instanceof Error ? error.message : "Erro ao processar lote.";
+      const { error: saveError } = await client.from("import_jobs").update({
+        status, attempts, error: message,
+        processed, inserted, duplicates, locked_at: null,
+      }).eq("id", data.jobId)
+        .eq("company_id", data.companyId)
+        .eq("created_by", context.userId)
+        .eq("status", "processing");
+      if (saveError) throw new Error(saveError.message);
+      return { status, processed, total: current.total, error: message };
+    }
   });
