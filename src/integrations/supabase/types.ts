@@ -55,6 +55,207 @@ export type Database = {
           },
         ]
       }
+      bank_statement_imports: {
+        Row: {
+          bank_account_id: string
+          closing_balance_cents: number | null
+          company_id: string
+          created_at: string
+          created_by: string
+          credit_total_cents: number
+          debit_total_cents: number
+          entries_count: number
+          duplicate_count: number
+          error: string | null
+          file_format: string
+          file_name: string
+          file_sha256: string
+          id: string
+          opening_balance_cents: number | null
+          period_end: string | null
+          period_start: string | null
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          bank_account_id: string
+          closing_balance_cents?: number | null
+          company_id: string
+          created_at?: string
+          created_by: string
+          credit_total_cents?: number
+          debit_total_cents?: number
+          entries_count?: number
+          duplicate_count?: number
+          error?: string | null
+          file_format: string
+          file_name: string
+          file_sha256: string
+          id?: string
+          opening_balance_cents?: number | null
+          period_end?: string | null
+          period_start?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          bank_account_id?: string
+          closing_balance_cents?: number | null
+          company_id?: string
+          created_at?: string
+          created_by?: string
+          credit_total_cents?: number
+          debit_total_cents?: number
+          entries_count?: number
+          duplicate_count?: number
+          error?: string | null
+          file_format?: string
+          file_name?: string
+          file_sha256?: string
+          id?: string
+          opening_balance_cents?: number | null
+          period_end?: string | null
+          period_start?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bank_statement_imports_bank_account_id_fkey"
+            columns: ["bank_account_id"]
+            isOneToOne: false
+            referencedRelation: "bank_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bank_statement_imports_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      bank_statement_entries: {
+        Row: {
+          amount_cents: number
+          bank_account_id: string
+          balance_cents: number | null
+          company_id: string
+          created_at: string
+          description: string
+          expected_rate_bps: number | null
+          external_id: string | null
+          fee_base_amount_cents: number | null
+          fee_provider: string | null
+          fee_amount_cents: number
+          fee_transaction_id: string | null
+          fee_type: string | null
+          fingerprint: string
+          id: string
+          import_id: string
+          match_confidence: number | null
+          match_method: string | null
+          matched_at: string | null
+          matched_by: string | null
+          matched_transaction_id: string | null
+          posted_at: string
+          raw_data: Json
+          reconciliation_status: string
+          reference: string | null
+        }
+        Insert: {
+          amount_cents: number
+          bank_account_id: string
+          balance_cents?: number | null
+          company_id: string
+          created_at?: string
+          description: string
+          expected_rate_bps?: number | null
+          external_id?: string | null
+          fee_base_amount_cents?: number | null
+          fee_provider?: string | null
+          fee_amount_cents?: number
+          fee_transaction_id?: string | null
+          fee_type?: string | null
+          fingerprint: string
+          id?: string
+          import_id: string
+          match_confidence?: number | null
+          match_method?: string | null
+          matched_at?: string | null
+          matched_by?: string | null
+          matched_transaction_id?: string | null
+          posted_at: string
+          raw_data?: Json
+          reconciliation_status?: string
+          reference?: string | null
+        }
+        Update: {
+          amount_cents?: number
+          bank_account_id?: string
+          balance_cents?: number | null
+          company_id?: string
+          created_at?: string
+          description?: string
+          expected_rate_bps?: number | null
+          external_id?: string | null
+          fee_base_amount_cents?: number | null
+          fee_provider?: string | null
+          fee_amount_cents?: number
+          fee_transaction_id?: string | null
+          fee_type?: string | null
+          fingerprint?: string
+          id?: string
+          import_id?: string
+          match_confidence?: number | null
+          match_method?: string | null
+          matched_at?: string | null
+          matched_by?: string | null
+          matched_transaction_id?: string | null
+          posted_at?: string
+          raw_data?: Json
+          reconciliation_status?: string
+          reference?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bank_statement_entries_bank_account_id_fkey"
+            columns: ["bank_account_id"]
+            isOneToOne: false
+            referencedRelation: "bank_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bank_statement_entries_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bank_statement_entries_import_id_fkey"
+            columns: ["import_id"]
+            isOneToOne: false
+            referencedRelation: "bank_statement_imports"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bank_statement_entries_matched_transaction_id_fkey"
+            columns: ["matched_transaction_id"]
+            isOneToOne: false
+            referencedRelation: "transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bank_statement_entries_fee_transaction_id_fkey"
+            columns: ["fee_transaction_id"]
+            isOneToOne: false
+            referencedRelation: "transactions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       categories: {
         Row: {
           account_class: Database["public"]["Enums"]["account_class"] | null
