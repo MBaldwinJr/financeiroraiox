@@ -13,6 +13,7 @@ create table if not exists public.bank_statement_imports (
   opening_balance_cents bigint,
   closing_balance_cents bigint,
   entries_count integer not null default 0 check (entries_count >= 0),
+  duplicate_count integer not null default 0 check (duplicate_count >= 0),
   credit_total_cents bigint not null default 0,
   debit_total_cents bigint not null default 0,
   status text not null default 'processing' check (status in ('processing', 'imported', 'failed')),
@@ -60,6 +61,9 @@ create table if not exists public.bank_statement_entries (
 
 create index if not exists bank_statement_imports_company_account_date_idx
   on public.bank_statement_imports(company_id, bank_account_id, created_at desc);
+
+create unique index if not exists bank_statement_entries_account_fingerprint_unique
+  on public.bank_statement_entries(bank_account_id, fingerprint);
 
 create index if not exists bank_statement_entries_company_account_date_idx
   on public.bank_statement_entries(company_id, bank_account_id, posted_at desc);
