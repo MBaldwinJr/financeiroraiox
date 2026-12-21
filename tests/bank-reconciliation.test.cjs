@@ -63,7 +63,7 @@ test("taxas são classificadas e podem ser comparadas com base bruta e taxa cont
   assert.match(functions, /matchBankStatementEntryWithFee/);
   assert.match(functions, /diferença excede 30%/);
   assert.match(domain, /requiresFee/);
-  assert.match(functions, /stableUuid\("bank-statement-fee:" \+ entry\.id\)/);
+  assert.match(functions, /const feeTransactionId = stableUuid\(feeSeed\)/);
 });
 
 test("importação e conciliação usam sessão autenticada e validam empresa/conta", () => {
