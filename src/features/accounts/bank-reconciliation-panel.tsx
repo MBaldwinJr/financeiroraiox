@@ -582,9 +582,10 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
                           const rateBps = rateText.trim() && Number.isFinite(parsedRate) && parsedRate >= 0 && parsedRate <= 100
                             ? Math.round(parsedRate * 100)
                             : null;
-                          const actualRate = baseCents && baseCents > 0 ? feeRateBps(Math.abs(entry.amount_cents), baseCents) : null;
+                          const feeAmountCents = entry.fee_amount_cents > 0 ? entry.fee_amount_cents : Math.abs(entry.amount_cents);
+                          const actualRate = baseCents && baseCents > 0 ? feeRateBps(feeAmountCents, baseCents) : null;
                           const expectedCents = baseCents && rateBps !== null ? expectedFeeCents(baseCents, rateBps) : null;
-                          const difference = expectedCents === null ? null : Math.abs(entry.amount_cents) - expectedCents;
+                          const difference = expectedCents === null ? null : feeAmountCents - expectedCents;
                           return (
                             <tr key={entry.id} className="border-t border-border/40">
                               <td className="p-2 min-w-[190px]">
@@ -592,7 +593,7 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
                                 <p className="font-medium">{entry.description}</p>
                                 {entry.fee_provider && <p className="text-[10px] text-muted-foreground">{entry.fee_provider}</p>}
                               </td>
-                              <td className="p-2 text-right numeric text-destructive">{formatBRL(Math.abs(entry.amount_cents))}</td>
+                              <td className="p-2 text-right numeric text-destructive">{formatBRL(feeAmountCents)}</td>
                               <td className="p-2">
                                 <Input className="h-8 w-28 text-right" type="number" min="0" step="0.01" placeholder="R$ bruto" value={baseText} onChange={(event) => setBaseByEntry((prev) => ({ ...prev, [entry.id]: event.target.value }))} />
                               </td>
