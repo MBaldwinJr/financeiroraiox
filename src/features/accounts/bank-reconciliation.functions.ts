@@ -442,7 +442,7 @@ export const createTransactionFromBankEntry = createServerFn({ method: "POST" })
     z.object({
       companyId: z.string().uuid(),
       entryId: z.string().uuid(),
-      categoryId: z.string().uuid().nullable().optional(),
+      categoryId: z.string().uuid(),
     }).parse(input),
   )
   .handler(async ({ context, data }) => {
