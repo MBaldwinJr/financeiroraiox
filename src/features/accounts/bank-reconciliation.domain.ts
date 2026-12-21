@@ -58,7 +58,7 @@ export function findStatementMatchSuggestions(
   const expectedKind = entry.amount_cents > 0 ? "revenue" : "expense";
   const amount = Math.abs(entry.amount_cents);
   const providerDetected = Boolean(entry.fee_provider) ||
-    /cielo|pagbank|pag seguro|vero|rede|stone|getnet|safrapay/.test(normalizeBankText(entry.description));
+    /cielo|pagbank|pag seguro|vero|rede|stone|getnet|safrapay|votoran/.test(normalizeBankText(entry.description));
 
   return transactions
     .filter((transaction) => {
