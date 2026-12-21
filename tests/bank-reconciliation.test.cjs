@@ -17,7 +17,9 @@ test("extratos ficam separados dos lançamentos contábeis e guardam valores em 
   assert.match(migration, /create table if not exists public\.bank_statement_entries/i);
   assert.match(migration, /amount_cents bigint not null check \(amount_cents <> 0\)/i);
   assert.match(migration, /unique \(bank_account_id, file_sha256\)/i);
+  assert.match(migration, /duplicate_count integer not null default 0/i);
   assert.match(migration, /unique \(import_id, fingerprint\)/i);
+  assert.match(migration, /unique index if not exists bank_statement_entries_account_fingerprint_unique/i);
 });
 
 test("tabelas de extrato exigem RLS e não concedem acesso anônimo", () => {
@@ -63,7 +65,7 @@ test("importação e conciliação usam sessão autenticada e validam empresa/co
   assert.match(functions, /\.eq\("company_id", data\.companyId\)/);
   assert.match(functions, /bank_accounts/);
   assert.match(functions, /file_sha256/);
-  assert.match(functions, /onConflict: "import_id,fingerprint"/);
+  assert.match(functions, /onConflict: "bank_account_id,fingerprint"/);
   assert.doesNotMatch(functions, /SUPABASE_SERVICE_ROLE_KEY|supabaseAdmin/);
 });
 
