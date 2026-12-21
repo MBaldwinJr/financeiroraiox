@@ -43,7 +43,7 @@ test("parser declara OFX, CSV, Excel e PDF e preserva os sinais dos movimentos",
   assert.match(parser, /parseDelimitedLine/);
   assert.match(parser, /sheet_to_json/);
   assert.match(parser, /getDocument/);
-  assert.match(parser, /amountCents < 0/);
+  assert.match(parser, /amountCents >= 0/);
   assert.match(parser, /15 \* 1024 \* 1024/);
   assert.match(parser, /crypto\.subtle\.digest/);
 });
