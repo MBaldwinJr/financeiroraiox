@@ -51,7 +51,7 @@ export function parseBrazilianMoney(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) return Math.round(value * 100);
   const original = String(value).trim();
   if (!original) return null;
-  const negative = /^\s*-/.test(original) || /^\s*\(.*\)\s*$/.test(original);
+  const negative = /^\s*-/.test(original) || /^\s*\(.*\)\s*$/.test(original) || /\bD(?:EBITO)?\s*$/i.test(original);
   let text = original.replace(/R\$\s*/gi, "").replace(/BRL/gi, "").replace(/[^\d,.-]/g, "");
   if (!text || !/\d/.test(text)) return null;
   const comma = text.lastIndexOf(",");
@@ -202,7 +202,7 @@ function parseMatrix(matrix: unknown[][]): ParsedBankStatementRow[] {
   const cleaned = matrix.map((r) => r.map((v) => v instanceof Date ? v : v ?? ""));
   const headerIndex = cleaned.slice(0, 12).findIndex((cells) => {
     const headers = cells.map(normalize);
-    return headers.some((h) => /data|date|lancamento/.test(h)) &&
+    return headers.some((h) => /data|date|lancamento|^dt\b/.test(h)) &&
       headers.some((h) => /historico|descricao|description|memo/.test(h)) &&
       headers.some((h) => /valor|amount|credito|debito/.test(h));
   });
@@ -211,9 +211,9 @@ function parseMatrix(matrix: unknown[][]): ParsedBankStatementRow[] {
   }
   const headers = cleaned[headerIndex].map(normalize);
   const find = (patterns: RegExp[]) => headers.findIndex((h) => patterns.some((p) => p.test(h)));
-  const dateIndex = find([/^data$/, /data lancamento/, /data movimento/, /^date$/]);
-  const descriptionIndex = find([/historico/, /descricao/, /description/, /^memo$/]);
-  const amountIndex = find([/^valor$/, /valor lancamento/, /^amount$/, /valor r/]);
+  const dateIndex = find([/^data$/, /data lancamento/, /data movimento/, /^date$/, /^dt\b/]);
+  const descriptionIndex = find([/historico/, /descricao/, /description/, /^memo$/, /lancamento/]);
+  const amountIndex = find([/^valor$/, /valor lancamento/, /^amount$/, /valor r/, /^vlr/]);
   const debitIndex = find([/^debito$/, /valor debito/, /saida/]);
   const creditIndex = find([/^credito$/, /valor credito/, /entrada/]);
   const balanceIndex = find([/^saldo$/, /saldo apos/, /balance/]);
@@ -327,7 +327,9 @@ function buildResult(format: BankStatementFormat, rows: ParsedBankStatementRow[]
     rows,
     periodStart: dates[0] ?? null,
     periodEnd: dates[dates.length - 1] ?? null,
-    openingBalanceCents: balances[0]?.balanceCents ?? null,
+    // O primeiro saldo da linha não é necessariamente o saldo de abertura.
+    // Só persistimos o saldo final observado; saldo inicial fica para conferência manual.
+    openingBalanceCents: null,
     closingBalanceCents: balances[balances.length - 1]?.balanceCents ?? null,
     warnings,
   };
