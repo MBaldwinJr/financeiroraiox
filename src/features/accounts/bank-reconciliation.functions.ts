@@ -487,6 +487,9 @@ export const matchBankStatementEntryWithFee = createServerFn({ method: "POST" })
     if (entryError || !entry) throw new Error("Movimentação do extrato não encontrada.");
     if (entry.reconciliation_status === "matched") throw new Error("Esta movimentação já está conciliada.");
     if (entry.amount_cents <= 0) throw new Error("Taxa retida só pode ser calculada sobre crédito líquido.");
+    if (!entry.fee_provider && !/(cielo|pagbank|pag seguro|vero|rede|stone|getnet|safrapay)/.test(normalize(entry.description))) {
+      throw new Error("Não identifiquei uma adquirente nesta movimentação. Use a conciliação normal ou revise o extrato.");
+    }
 
     const { data: grossTransaction, error: txError } = await client
       .from("transactions")
@@ -506,6 +509,7 @@ export const matchBankStatementEntryWithFee = createServerFn({ method: "POST" })
 
     const feeAmountCents = grossTransaction.amount_cents - entry.amount_cents;
     const feeRateBps = Math.round((feeAmountCents / grossTransaction.amount_cents) * 10000);
+    if (feeRateBps > 3000) throw new Error("A diferença excede 30% da receita bruta. Confira o lançamento antes de registrar como taxa.");
     const { data: feeCategory, error: categoryError } = await client
       .from("categories")
       .select("id,kind")
