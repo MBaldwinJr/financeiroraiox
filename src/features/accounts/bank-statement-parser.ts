@@ -213,11 +213,11 @@ function parseMatrix(matrix: unknown[][]): ParsedBankStatementRow[] {
   }
   const headers = cleaned[headerIndex].map(normalize);
   const find = (patterns: RegExp[]) => headers.findIndex((h) => patterns.some((p) => p.test(h)));
-  const dateIndex = find([/^data$/, /data lancamento/, /data movimento/, /^date$/, /^dt\b/]);
+  const dateIndex = find([/^data$/, /data.*lancamento/, /data.*movimento/, /^date$/, /^dt\b/]);
   const descriptionIndex = find([/historico/, /descricao/, /description/, /^memo$/, /lancamento/]);
   const amountIndex = find([/^valor$/, /valor lancamento/, /^amount$/, /valor r/, /^vlr/]);
-  const debitIndex = find([/^debito\\b/, /valor debito/, /saida/, /^debit\\b/]);
-  const creditIndex = find([/^credito\\b/, /valor credito/, /entrada/, /^credit\\b/]);
+  const debitIndex = find([/^debito\b/, /valor debito/, /saida/, /^debit\b/]);
+  const creditIndex = find([/^credito\b/, /valor credito/, /entrada/, /^credit\b/]);
   const balanceIndex = find([/^saldo$/, /saldo apos/, /balance/]);
   const idIndex = find([/^fitid$/, /^id$/, /identificador/, /^nsu$/]);
   const referenceIndex = find([/documento/, /^doc$/, /referencia/, /^reference$/]);
