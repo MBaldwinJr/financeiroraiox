@@ -450,6 +450,8 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
                         const kind = entry.amount_cents > 0 ? "revenue" : "expense";
                         const categoryId = categoryByEntry[entry.id] ?? (isFee ? defaultExpenseCategoryId ?? "" : "");
                         const categoryOptions = categories.filter((category) => category.kind === kind);
+                        const feeCategoryOptions = categories.filter((category) => category.kind === "expense");
+                        const feeCategoryId = feeCategoryByEntry[entry.id] ?? defaultExpenseCategoryId ?? "";
                         return (
                           <tr key={entry.id} className="border-t border-border/40 align-top">
                             <td className="p-2 whitespace-nowrap">{entry.posted_at}</td>
@@ -457,6 +459,7 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
                               <p className="font-medium">{entry.description}</p>
                               {entry.fee_type && <Badge variant="outline" className="mt-1">{FEE_LABELS[entry.fee_type] ?? entry.fee_type}</Badge>}
                               {entry.fee_provider && <p className="mt-1 text-[10px] text-muted-foreground">{entry.fee_provider}</p>}
+                              {entry.fee_amount_cents > 0 && <p className="mt-1 text-[10px] text-amber-500">Taxa retida: {formatBRL(entry.fee_amount_cents)}</p>}
                             </td>
                             <td className={"p-2 text-right numeric whitespace-nowrap " + (entry.amount_cents > 0 ? "text-emerald-500" : "text-destructive")}>{signedBRL(entry.amount_cents)}</td>
                             <td className="p-2">
@@ -479,20 +482,43 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
                                     <div className="space-y-1">
                                       <p className="text-[10px] text-muted-foreground">Sugestões por valor e proximidade da data:</p>
                                       {entry.suggestions.map((suggestion) => (
-                                        <Button
-                                          key={suggestion.transaction.id}
-                                          size="sm"
-                                          variant="outline"
-                                          className="h-auto w-full justify-start whitespace-normal py-1.5 text-left"
-                                          disabled={matchMut.isPending}
-                                          onClick={() => matchMut.mutate({ entryId: entry.id, transactionId: suggestion.transaction.id })}
-                                        >
-                                          <CheckCircle2 className="mr-1.5 h-3 w-3 shrink-0" />
-                                          <span className="min-w-0 flex-1">
-                                            {suggestion.transaction.date} · {suggestion.transaction.description}
-                                            <span className="block text-[10px] text-muted-foreground">{suggestion.reason} · {suggestion.score}%</span>
-                                          </span>
-                                        </Button>
+                                        <div key={suggestion.transaction.id} className="space-y-1 rounded-md border border-border/50 p-2">
+                                          <p className="font-medium">{suggestion.transaction.date} · {suggestion.transaction.description}</p>
+                                          <p className="text-[10px] text-muted-foreground">{suggestion.reason} · confiança {suggestion.score}%</p>
+                                          {suggestion.requiresFee ? (
+                                            <>
+                                              <p className="text-[10px] text-amber-500">
+                                                Receita bruta {formatBRL(suggestion.transaction.amount_cents)} · taxa estimada {formatBRL(suggestion.feeAmountCents)}
+                                              </p>
+                                              <Select value={feeCategoryId} onValueChange={(value) => setFeeCategoryByEntry((prev) => ({ ...prev, [entry.id]: value }))}>
+                                                <SelectTrigger className="h-8"><SelectValue placeholder="Categoria da taxa retida" /></SelectTrigger>
+                                                <SelectContent>
+                                                  {feeCategoryOptions.map((category) => <SelectItem key={category.id} value={category.id}>{category.name}</SelectItem>)}
+                                                </SelectContent>
+                                              </Select>
+                                              <Button
+                                                size="sm"
+                                                variant="outline"
+                                                className="w-full"
+                                                disabled={matchWithFeeMut.isPending || !feeCategoryId}
+                                                onClick={() => matchWithFeeMut.mutate({ entryId: entry.id, transactionId: suggestion.transaction.id, feeCategoryId })}
+                                              >
+                                                <CheckCircle2 className="mr-1.5 h-3 w-3" />
+                                                Conciliar e registrar taxa retida ({(suggestion.feeRateBps / 100).toFixed(2)}%)
+                                              </Button>
+                                            </>
+                                          ) : (
+                                            <Button
+                                              size="sm"
+                                              variant="outline"
+                                              className="w-full justify-start"
+                                              disabled={matchMut.isPending}
+                                              onClick={() => matchMut.mutate({ entryId: entry.id, transactionId: suggestion.transaction.id })}
+                                            >
+                                              <CheckCircle2 className="mr-1.5 h-3 w-3" /> Vincular lançamento
+                                            </Button>
+                                          )}
+                                        </div>
                                       ))}
                                     </div>
                                   )}
