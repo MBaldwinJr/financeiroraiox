@@ -530,8 +530,14 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
                         {feeRows.map((entry) => {
                           const baseText = baseByEntry[entry.id] ?? (entry.fee_base_amount_cents ? (entry.fee_base_amount_cents / 100).toFixed(2) : "");
                           const rateText = rateByEntry[entry.id] ?? (entry.expected_rate_bps !== null ? (entry.expected_rate_bps / 100).toFixed(2) : "");
-                          const baseCents = baseText.trim() ? toCents(Number(baseText)) : null;
-                          const rateBps = rateText.trim() ? Math.round(Number(rateText) * 100) : null;
+                          const parsedBase = Number(baseText.replace(",", "."));
+                          const parsedRate = Number(rateText.replace(",", "."));
+                          const baseCents = baseText.trim() && Number.isFinite(parsedBase) && parsedBase > 0
+                            ? toCents(parsedBase)
+                            : null;
+                          const rateBps = rateText.trim() && Number.isFinite(parsedRate) && parsedRate >= 0 && parsedRate <= 100
+                            ? Math.round(parsedRate * 100)
+                            : null;
                           const actualRate = baseCents && baseCents > 0 ? feeRateBps(Math.abs(entry.amount_cents), baseCents) : null;
                           const expectedCents = baseCents && rateBps !== null ? expectedFeeCents(baseCents, rateBps) : null;
                           const difference = expectedCents === null ? null : Math.abs(entry.amount_cents) - expectedCents;
