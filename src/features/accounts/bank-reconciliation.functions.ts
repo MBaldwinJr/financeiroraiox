@@ -488,7 +488,7 @@ export const matchBankStatementEntryWithFee = createServerFn({ method: "POST" })
     if (entryError || !entry) throw new Error("Movimentação do extrato não encontrada.");
     if (entry.reconciliation_status === "matched") throw new Error("Esta movimentação já está conciliada.");
     if (entry.amount_cents <= 0) throw new Error("Taxa retida só pode ser calculada sobre crédito líquido.");
-    if (!entry.fee_provider && !/(cielo|pagbank|pag seguro|vero|rede|stone|getnet|safrapay)/.test(normalize(entry.description))) {
+    if (!entry.fee_provider && !/(cielo|pagbank|pag seguro|vero|rede|stone|getnet|safrapay|votoran)/.test(normalize(entry.description))) {
       throw new Error("Não identifiquei uma adquirente nesta movimentação. Use a conciliação normal ou revise o extrato.");
     }
 
@@ -538,7 +538,8 @@ export const matchBankStatementEntryWithFee = createServerFn({ method: "POST" })
       if (accountError) throw new Error(accountError.message);
     }
 
-    const feeTransactionId = stableUuid("bank-statement-fee:" + entry.id);
+    const feeSeed = "bank-statement-fee:" + entry.id + ":" + grossTransaction.id + ":" + feeAmountCents;
+    const feeTransactionId = stableUuid(feeSeed);
     const feeDescription = "Taxa MDR retida — " + (entry.fee_provider ?? "adquirente") + " — " + entry.description;
     const { data: existingFee, error: existingFeeError } = await client
       .from("transactions")
@@ -578,7 +579,7 @@ export const matchBankStatementEntryWithFee = createServerFn({ method: "POST" })
         paid_at: entry.posted_at,
         notes: "Taxa retida na liquidação de adquirente. Extrato: " + entry.id + " | Receita bruta: " + grossTransaction.id,
         created_by: context.userId,
-        fingerprint: "bank-statement-fee:" + entry.id,
+        fingerprint: feeSeed,
       });
       if (error && error.code !== "23505") throw new Error(error.message);
       if (error?.code === "23505") {
