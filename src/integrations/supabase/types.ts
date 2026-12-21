@@ -65,6 +65,7 @@ export type Database = {
           credit_total_cents: number
           debit_total_cents: number
           entries_count: number
+          duplicate_count: number
           error: string | null
           file_format: string
           file_name: string
@@ -85,6 +86,7 @@ export type Database = {
           credit_total_cents?: number
           debit_total_cents?: number
           entries_count?: number
+          duplicate_count?: number
           error?: string | null
           file_format: string
           file_name: string
