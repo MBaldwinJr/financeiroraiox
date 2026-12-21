@@ -103,6 +103,7 @@ export function classifyBankFee(description: string, amountCents: number): {
     : value.includes("stone") ? "Stone"
     : value.includes("getnet") ? "Getnet"
     : value.includes("safrapay") ? "SafraPay"
+    : value.includes("votoran") ? "Votoran"
     : null;
   if (amountCents >= 0) return { feeType: null, provider };
   if (/\biof\b/.test(value)) return { feeType: "iof", provider };
