@@ -22,7 +22,8 @@
 
 - Valores monetários são persistidos em centavos.
 - Cada arquivo é identificado por SHA-256 por conta.
-- Cada linha recebe fingerprint dentro da importação.
+- Cada linha recebe fingerprint por conta bancária, impedindo duplicidade em extratos sobrepostos.
+- Campos originais do extrato (data, descrição, valor, saldo, identificador e payload bruto) não podem ser alterados pelo usuário; apenas campos de conciliação e apuração de taxas são editáveis.
 - Um lançamento financeiro não pode ser vinculado a mais de uma linha de extrato.
 - A conciliação não cria nem altera lançamentos automaticamente.
 - Em recebimentos líquidos identificados como liquidação de adquirente, o usuário pode confirmar a vinculação à receita bruta; o sistema registra a diferença como despesa de MDR, preservando a reconciliação líquida. Ao desfazer o vínculo, essa despesa gerada é estornada logicamente.
