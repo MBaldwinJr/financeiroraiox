@@ -63,7 +63,7 @@ test("taxas são classificadas e podem ser comparadas com base bruta e taxa cont
   assert.match(functions, /matchBankStatementEntryWithFee/);
   assert.match(functions, /diferença excede 30%/);
   assert.match(domain, /requiresFee/);
-  assert.match(functions, /stableUuid\("bank-statement-fee:" \+ entry\.id\)/);
+  assert.match(functions, /const feeTransactionId = stableUuid\(feeSeed\)/);
 });
 
 test("importação e conciliação usam sessão autenticada e validam empresa/conta", () => {
@@ -97,4 +97,22 @@ test("a tela de Contas Bancárias expõe a conciliação e a apuração de taxas
   assert.match(panel, /Conciliar e registrar taxa retida/);
   assert.match(panel, /Criar lançamento/);
   assert.match(panel, /Desvincular/);
+});
+
+
+test("dados originais do extrato são imutáveis por privilégios de coluna", () => {
+  const privileges = read("supabase/migrations/20261221160000_bank_statement_source_immutability.sql");
+  assert.match(privileges, /revoke update on table public\.bank_statement_entries from authenticated/i);
+  assert.match(privileges, /grant update \([\s\S]*reconciliation_status[\s\S]*matched_transaction_id/i);
+  assert.match(privileges, /grant update \([\s\S]*status[\s\S]*entries_count[\s\S]*updated_at/i);
+  for (const field of ["posted_at", "description", "amount_cents", "raw_data", "fingerprint", "file_name", "file_sha256", "created_by"]) {
+    assert.doesNotMatch(privileges, new RegExp("^\\s*" + field + ",?$", "m"));
+  }
+});
+
+test("taxa retida preserva histórico quando uma conciliação é refeita com outra receita", () => {
+  assert.match(functions, /const feeSeed = "bank-statement-fee:" \+ entry\.id \+ ":" \+ grossTransaction\.id \+ ":" \+ feeAmountCents/);
+  assert.match(functions, /const feeTransactionId = stableUuid\(feeSeed\)/);
+  assert.match(parser, /value\.includes\("votoran"\)/);
+  assert.match(domain, /votoran/);
 });
