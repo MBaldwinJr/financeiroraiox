@@ -4,7 +4,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { fetchAllRows } from "@/lib/supabase-paginate";
 import { findStatementMatchSuggestions } from "@/features/accounts/bank-reconciliation.domain";
-import type { Json } from "@/integrations/supabase/types";
+import type { Database, Json } from "@/integrations/supabase/types";
 
 const ImportRowSchema = z.object({
   postedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -431,7 +431,7 @@ export const unmatchBankStatementEntry = createServerFn({ method: "POST" })
       if (feeDeleteError) throw new Error("Não foi possível estornar a taxa gerada: " + feeDeleteError.message);
     }
 
-    const update: Record<string, unknown> = {
+    const update: Database["public"]["Tables"]["bank_statement_entries"]["Update"] = {
       reconciliation_status: "unmatched",
       matched_transaction_id: null,
       fee_transaction_id: null,
@@ -465,6 +465,150 @@ function stableUuid(seed: string): string {
     hex.slice(20),
   ].join("-");
 }
+
+export const matchBankStatementEntryWithFee = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) =>
+    z.object({
+      companyId: z.string().uuid(),
+      entryId: z.string().uuid(),
+      transactionId: z.string().uuid(),
+      feeCategoryId: z.string().uuid(),
+    }).parse(input),
+  )
+  .handler(async ({ context, data }) => {
+    const client = context.supabase;
+    const { data: entry, error: entryError } = await client
+      .from("bank_statement_entries")
+      .select("id,company_id,bank_account_id,posted_at,description,amount_cents,fee_provider,reconciliation_status,fee_transaction_id")
+      .eq("id", data.entryId)
+      .eq("company_id", data.companyId)
+      .single();
+    if (entryError || !entry) throw new Error("Movimentação do extrato não encontrada.");
+    if (entry.reconciliation_status === "matched") throw new Error("Esta movimentação já está conciliada.");
+    if (entry.amount_cents <= 0) throw new Error("Taxa retida só pode ser calculada sobre crédito líquido.");
+
+    const { data: grossTransaction, error: txError } = await client
+      .from("transactions")
+      .select("id,company_id,bank_account_id,amount_cents,kind,date")
+      .eq("id", data.transactionId)
+      .eq("company_id", data.companyId)
+      .eq("status", "paid")
+      .is("deleted_at", null)
+      .single();
+    if (txError || !grossTransaction) throw new Error("Lançamento de receita não encontrado.");
+    if (grossTransaction.kind !== "revenue" || grossTransaction.amount_cents <= entry.amount_cents) {
+      throw new Error("A receita bruta deve ser maior que o crédito líquido do extrato.");
+    }
+    if (grossTransaction.bank_account_id && grossTransaction.bank_account_id !== entry.bank_account_id) {
+      throw new Error("A receita já está vinculada a outra conta bancária.");
+    }
+
+    const feeAmountCents = grossTransaction.amount_cents - entry.amount_cents;
+    const feeRateBps = Math.round((feeAmountCents / grossTransaction.amount_cents) * 10000);
+    const { data: feeCategory, error: categoryError } = await client
+      .from("categories")
+      .select("id,kind")
+      .eq("id", data.feeCategoryId)
+      .eq("company_id", data.companyId)
+      .single();
+    if (categoryError || !feeCategory || feeCategory.kind !== "expense") {
+      throw new Error("Selecione uma categoria de despesa para registrar a taxa retida.");
+    }
+
+    const { data: alreadyLinked, error: linkedError } = await client
+      .from("bank_statement_entries")
+      .select("id")
+      .eq("company_id", data.companyId)
+      .eq("matched_transaction_id", data.transactionId)
+      .neq("id", data.entryId)
+      .maybeSingle();
+    if (linkedError) throw new Error(linkedError.message);
+    if (alreadyLinked) throw new Error("Esta receita já foi conciliada com outra movimentação.");
+
+    if (!grossTransaction.bank_account_id) {
+      const { error: accountError } = await client.from("transactions").update({
+        bank_account_id: entry.bank_account_id,
+      }).eq("id", grossTransaction.id).eq("company_id", data.companyId).is("bank_account_id", null);
+      if (accountError) throw new Error(accountError.message);
+    }
+
+    const feeTransactionId = stableUuid("bank-statement-fee:" + entry.id);
+    const feeDescription = "Taxa MDR retida — " + (entry.fee_provider ?? "adquirente") + " — " + entry.description;
+    const { data: existingFee, error: existingFeeError } = await client
+      .from("transactions")
+      .select("id,amount_cents,deleted_at")
+      .eq("id", feeTransactionId)
+      .eq("company_id", data.companyId)
+      .maybeSingle();
+    if (existingFeeError) throw new Error(existingFeeError.message);
+    if (existingFee && existingFee.amount_cents !== feeAmountCents) {
+      throw new Error("Já existe uma taxa gerada para esta movimentação com valor diferente. Desfaça a conciliação antes de tentar novamente.");
+    }
+
+    if (existingFee) {
+      if (existingFee.deleted_at) {
+        const { error } = await client.from("transactions").update({
+          deleted_at: null,
+          updated_at: new Date().toISOString(),
+          category_id: data.feeCategoryId,
+          bank_account_id: entry.bank_account_id,
+          description: feeDescription.slice(0, 280),
+          notes: "Taxa retida na liquidação de adquirente. Extrato: " + entry.id + " | Receita bruta: " + grossTransaction.id,
+        }).eq("id", feeTransactionId).eq("company_id", data.companyId);
+        if (error) throw new Error(error.message);
+      }
+    } else {
+      const { error } = await client.from("transactions").insert({
+        id: feeTransactionId,
+        company_id: data.companyId,
+        date: entry.posted_at,
+        competencia: entry.posted_at,
+        description: feeDescription.slice(0, 280),
+        amount_cents: feeAmountCents,
+        kind: "expense",
+        category_id: data.feeCategoryId,
+        bank_account_id: entry.bank_account_id,
+        status: "paid",
+        paid_at: entry.posted_at,
+        notes: "Taxa retida na liquidação de adquirente. Extrato: " + entry.id + " | Receita bruta: " + grossTransaction.id,
+        created_by: context.userId,
+        fingerprint: "bank-statement-fee:" + entry.id,
+      });
+      if (error && error.code !== "23505") throw new Error(error.message);
+      if (error?.code === "23505") {
+        const { data: duplicate, error: duplicateError } = await client.from("transactions")
+          .select("id,amount_cents")
+          .eq("id", feeTransactionId)
+          .eq("company_id", data.companyId)
+          .single();
+        if (duplicateError || !duplicate || duplicate.amount_cents !== feeAmountCents) {
+          throw new Error(duplicateError?.message ?? "Não foi possível confirmar a taxa já criada.");
+        }
+      }
+    }
+
+    const { error: updateError } = await client.from("bank_statement_entries").update({
+      reconciliation_status: "matched",
+      matched_transaction_id: grossTransaction.id,
+      fee_transaction_id: feeTransactionId,
+      fee_amount_cents: feeAmountCents,
+      fee_type: "card_mdr",
+      fee_base_amount_cents: grossTransaction.amount_cents,
+      match_confidence: 100,
+      match_method: "manual",
+      matched_at: new Date().toISOString(),
+      matched_by: context.userId,
+    }).eq("id", entry.id).eq("company_id", data.companyId);
+    if (updateError) {
+      await client.from("transactions").update({
+        deleted_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }).eq("id", feeTransactionId).eq("company_id", data.companyId).is("deleted_at", null);
+      throw new Error(updateError.message);
+    }
+    return { matched: true, feeAmountCents, feeRateBps };
+  });
 
 export const createTransactionFromBankEntry = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
