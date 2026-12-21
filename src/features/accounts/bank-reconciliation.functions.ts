@@ -169,7 +169,7 @@ export const createBankStatementImport = createServerFn({ method: "POST" })
       for (let offset = 0; offset < entries.length; offset += 250) {
         const { error } = await client.from("bank_statement_entries").upsert(
           entries.slice(offset, offset + 250),
-          { onConflict: "import_id,fingerprint", ignoreDuplicates: true },
+          { onConflict: "bank_account_id,fingerprint", ignoreDuplicates: true },
         );
         if (error) throw new Error(error.message);
       }
@@ -186,6 +186,7 @@ export const createBankStatementImport = createServerFn({ method: "POST" })
         status: "imported",
         error: null,
         entries_count: count ?? data.rows.length,
+        duplicate_count: Math.max(0, data.rows.length - (count ?? data.rows.length)),
         credit_total_cents: creditTotal,
         debit_total_cents: debitTotal,
         updated_at: new Date().toISOString(),
@@ -220,7 +221,7 @@ export const listBankStatementImports = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { data: rows, error } = await context.supabase
       .from("bank_statement_imports")
-      .select("id,file_name,file_format,period_start,period_end,entries_count,credit_total_cents,debit_total_cents,closing_balance_cents,status,error,created_at")
+      .select("id,file_name,file_format,period_start,period_end,entries_count,duplicate_count,credit_total_cents,debit_total_cents,closing_balance_cents,status,error,created_at")
       .eq("company_id", data.companyId)
       .eq("bank_account_id", data.bankAccountId)
       .order("created_at", { ascending: false })
