@@ -2,7 +2,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
-import { Plus, Wallet } from "lucide-react";
+import { ArrowLeftRight, Plus, Wallet } from "lucide-react";
 
 import { useCompanyStore } from "@/stores/company-store";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dialog";
 import { createBankAccount, listBankAccounts } from "@/features/catalog/catalog.functions";
 import { formatBRL, toCents } from "@/lib/money";
+import { BankReconciliationPanel } from "@/features/accounts/bank-reconciliation-panel";
 
 export function BankAccountsPage() {
   const companyId = useCompanyStore((s) => s.activeCompanyId);
@@ -27,6 +28,7 @@ export function BankAccountsPage() {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [balance, setBalance] = useState("0");
+  const [reconciliationAccountId, setReconciliationAccountId] = useState<string | null>(null);
 
   const accounts = useQuery({
     queryKey: ["bank-accounts", companyId],
@@ -119,6 +121,17 @@ export function BankAccountsPage() {
                 {formatBRL(a.initial_balance_cents)}
               </p>
               <p className="mt-2 text-xs uppercase text-muted-foreground">{a.type}</p>
+              {a.type !== "cash" && (
+                <Button
+                  size="sm"
+                  variant={reconciliationAccountId === a.id ? "default" : "outline"}
+                  className="mt-4 w-full"
+                  onClick={() => setReconciliationAccountId((current) => current === a.id ? null : a.id)}
+                >
+                  <ArrowLeftRight className="mr-2 h-3.5 w-3.5" />
+                  {reconciliationAccountId === a.id ? "Fechar conciliação" : "Conciliar extrato"}
+                </Button>
+              )}
             </CardContent>
           </Card>
         ))}
@@ -126,6 +139,17 @@ export function BankAccountsPage() {
           <p className="text-sm text-muted-foreground">Nenhuma conta cadastrada.</p>
         )}
       </section>
+      {reconciliationAccountId && companyId && (
+        <BankReconciliationPanel
+          key={reconciliationAccountId}
+          companyId={companyId}
+          account={{
+            id: reconciliationAccountId,
+            name: (accounts.data ?? []).find((account) => account.id === reconciliationAccountId)?.name ?? "Conta bancária",
+          }}
+          onClose={() => setReconciliationAccountId(null)}
+        />
+      )}
     </div>
   );
 }
