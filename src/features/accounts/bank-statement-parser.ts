@@ -111,7 +111,7 @@ export function classifyBankFee(description: string, amountCents: number): {
     return { feeType: "card_mdr", provider };
   }
   if (/tarifa pix|taxa pix|pix tarifa/.test(value)) return { feeType: "pix_fee", provider };
-  if (/ted|doc|transferencia.*tarifa|tarifa.*transferencia/.test(value)) {
+  if (/tarifa.*(ted|doc)|taxa.*(ted|doc)|(ted|doc).*(tarifa|taxa)|transferencia.*tarifa|tarifa.*transferencia/.test(value)) {
     return { feeType: "transfer_fee", provider };
   }
   if (/juros|encargo financeiro/.test(value)) return { feeType: "interest", provider };
@@ -131,7 +131,9 @@ function row(
   reference: string | null = null,
   balanceCents: number | null = null,
 ): ParsedBankStatementRow | null {
+  const normalizedDescription = normalize(description);
   if (!postedAt || !description.trim() || amountCents === null || amountCents === 0) return null;
+  if (/saldo anterior|saldo final|saldo do dia|saldo atual|total de lancamentos/.test(normalizedDescription)) return null;
   const fee = classifyBankFee(description, amountCents);
   return {
     postedAt,
@@ -214,12 +216,12 @@ function parseMatrix(matrix: unknown[][]): ParsedBankStatementRow[] {
   const dateIndex = find([/^data$/, /data lancamento/, /data movimento/, /^date$/, /^dt\b/]);
   const descriptionIndex = find([/historico/, /descricao/, /description/, /^memo$/, /lancamento/]);
   const amountIndex = find([/^valor$/, /valor lancamento/, /^amount$/, /valor r/, /^vlr/]);
-  const debitIndex = find([/^debito$/, /valor debito/, /saida/]);
-  const creditIndex = find([/^credito$/, /valor credito/, /entrada/]);
+  const debitIndex = find([/^debito\\b/, /valor debito/, /saida/, /^debit\\b/]);
+  const creditIndex = find([/^credito\\b/, /valor credito/, /entrada/, /^credit\\b/]);
   const balanceIndex = find([/^saldo$/, /saldo apos/, /balance/]);
   const idIndex = find([/^fitid$/, /^id$/, /identificador/, /^nsu$/]);
   const referenceIndex = find([/documento/, /^doc$/, /referencia/, /^reference$/]);
-  const typeIndex = find([/^tipo$/, /^d c$/, /natureza/, /operacao/]);
+  const typeIndex = find([/^tipo/, /^d c$/, /^c d$/, /natureza/, /operacao/]);
   if (dateIndex < 0 || descriptionIndex < 0 || (amountIndex < 0 && debitIndex < 0 && creditIndex < 0)) {
     throw new Error("Colunas obrigatórias não encontradas: data, descrição e valor (ou débito/crédito).");
   }
@@ -259,11 +261,16 @@ function parseMatrix(matrix: unknown[][]): ParsedBankStatementRow[] {
 }
 
 function parseCsv(text: string): ParsedBankStatementRow[] {
-  const sample = text.split(/\r?\n/).slice(0, 5).join("\n");
+  const sampleLines = text.split(/\r?\n/).filter((line) => line.trim()).slice(0, 10);
   const delimiters = [";", ",", "\t"];
-  const delimiter = delimiters.sort((a, b) =>
-    sample.split(a).length - sample.split(b).length
-  ).pop() ?? ";";
+  const delimiter = delimiters.map((candidate) => {
+    const counts = sampleLines.map((line) => parseDelimitedLine(line, candidate).length);
+    const frequencies = new Map<number, number>();
+    counts.forEach((count) => frequencies.set(count, (frequencies.get(count) ?? 0) + 1));
+    const consistency = Math.max(0, ...frequencies.values());
+    const median = [...counts].sort((a, b) => a - b)[Math.floor(counts.length / 2)] ?? 1;
+    return { candidate, score: consistency * 1000 + median };
+  }).sort((a, b) => a.score - b.score).pop()?.candidate ?? ";";
   const matrix = text.split(/\r?\n/).filter((line) => line.trim()).map((line) => parseDelimitedLine(line, delimiter));
   return parseMatrix(matrix);
 }
@@ -290,7 +297,7 @@ async function parsePdf(file: File): Promise<{ rows: ParsedBankStatementRow[]; w
   const rows: ParsedBankStatementRow[] = [];
   const amountPattern = /-?\(?\d{1,3}(?:\.\d{3})*,\d{2}\)?|-?\d+,\d{2}/g;
   for (const lineText of lines) {
-    const dateMatch = lineText.match(/\d{2}[/.]\d{2}[/.]\d{4}|\d{4}-\d{2}-\d{2}/);
+    const dateMatch = lineText.match(/\d{2}[-/.]\d{2}[-/.]\d{4}|\d{4}[-/.]\d{2}[-/.]\d{2}/);
     if (!dateMatch) continue;
     const postedAt = parseDate(dateMatch[0]);
     const amounts = [...lineText.matchAll(amountPattern)];
@@ -320,6 +327,7 @@ async function parsePdf(file: File): Promise<{ rows: ParsedBankStatementRow[]; w
 }
 
 function buildResult(format: BankStatementFormat, rows: ParsedBankStatementRow[], warnings: string[] = []): ParsedBankStatement {
+  if (rows.length > 10000) throw new Error("O extrato contém mais de 10.000 movimentações. Divida o período em arquivos menores.");
   const dates = rows.map((r) => r.postedAt).sort();
   const balances = rows.filter((r) => r.balanceCents !== null);
   return {
