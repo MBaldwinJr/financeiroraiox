@@ -61,6 +61,8 @@ test("taxas são classificadas e podem ser comparadas com base bruta e taxa cont
   assert.match(functions, /fee_base_amount_cents/);
   assert.match(functions, /expected_rate_bps/);
   assert.match(functions, /matchBankStatementEntryWithFee/);
+  assert.match(functions, /diferença excede 30%/);
+  assert.match(domain, /requiresFee/);
   assert.match(functions, /stableUuid\("bank-statement-fee:" \+ entry\.id\)/);
 });
 
