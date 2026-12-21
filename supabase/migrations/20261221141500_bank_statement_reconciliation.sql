@@ -45,6 +45,8 @@ create table if not exists public.bank_statement_entries (
     'anticipation', 'iof', 'interest', 'other_fee'
   )),
   fee_provider text,
+  fee_amount_cents bigint not null default 0 check (fee_amount_cents >= 0),
+  fee_transaction_id uuid references public.transactions(id) on delete set null,
   fee_base_amount_cents bigint check (fee_base_amount_cents is null or fee_base_amount_cents > 0),
   expected_rate_bps integer check (expected_rate_bps is null or expected_rate_bps between 0 and 10000),
   reconciliation_status text not null default 'unmatched'
@@ -78,6 +80,10 @@ create index if not exists bank_statement_entries_unmatched_idx
 create unique index if not exists bank_statement_entries_one_match_per_transaction
   on public.bank_statement_entries(matched_transaction_id)
   where matched_transaction_id is not null;
+
+create unique index if not exists bank_statement_entries_one_fee_transaction
+  on public.bank_statement_entries(fee_transaction_id)
+  where fee_transaction_id is not null;
 
 alter table public.bank_statement_imports enable row level security;
 alter table public.bank_statement_entries enable row level security;
@@ -150,6 +156,14 @@ create policy bank_statement_entries_member_update
       or exists (
         select 1 from public.transactions t
         where t.id = matched_transaction_id
+          and t.company_id = bank_statement_entries.company_id
+      )
+    )
+    and (
+      fee_transaction_id is null
+      or exists (
+        select 1 from public.transactions t
+        where t.id = fee_transaction_id
           and t.company_id = bank_statement_entries.company_id
       )
     )
