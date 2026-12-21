@@ -26,6 +26,7 @@ import {
   listBankStatementEntries,
   listBankStatementImports,
   matchBankStatementEntry,
+  matchBankStatementEntryWithFee,
   unmatchBankStatementEntry,
   createTransactionFromBankEntry,
   updateBankStatementFeeBase,
@@ -52,6 +53,8 @@ type Entry = {
   amount_cents: number;
   fee_type: string | null;
   fee_provider: string | null;
+  fee_amount_cents: number;
+  fee_transaction_id: string | null;
   fee_base_amount_cents: number | null;
   expected_rate_bps: number | null;
   reconciliation_status: string;
@@ -61,6 +64,9 @@ type Entry = {
     transaction: { id: string; date: string; description: string; amount_cents: number; kind: "revenue" | "expense" };
     score: number;
     reason: string;
+    requiresFee: boolean;
+    feeAmountCents: number;
+    feeRateBps: number;
   }[];
 };
 
@@ -100,12 +106,14 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
   const [categoryByEntry, setCategoryByEntry] = useState<Record<string, string>>({});
   const [baseByEntry, setBaseByEntry] = useState<Record<string, string>>({});
   const [rateByEntry, setRateByEntry] = useState<Record<string, string>>({});
+  const [feeCategoryByEntry, setFeeCategoryByEntry] = useState<Record<string, string>>({});
 
   const importsFn = useServerFn(listBankStatementImports);
   const entriesFn = useServerFn(listBankStatementEntries);
   const categoriesFn = useServerFn(listCategories);
   const createImportFn = useServerFn(createBankStatementImport);
   const matchFn = useServerFn(matchBankStatementEntry);
+  const matchWithFeeFn = useServerFn(matchBankStatementEntryWithFee);
   const unmatchFn = useServerFn(unmatchBankStatementEntry);
   const createTransactionFn = useServerFn(createTransactionFromBankEntry);
   const saveFeeFn = useServerFn(updateBankStatementFeeBase);
@@ -188,6 +196,15 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
     },
     onError: (error) => toast.error(error instanceof Error ? error.message : "Não foi possível conciliar."),
   });
+  const matchWithFeeMut = useMutation({
+    mutationFn: (input: { entryId: string; transactionId: string; feeCategoryId: string }) =>
+      matchWithFeeFn({ data: { companyId, entryId: input.entryId, transactionId: input.transactionId, feeCategoryId: input.feeCategoryId } }),
+    onSuccess: (result) => {
+      invalidate();
+      toast.success("Receita conciliada. Taxa retida de " + formatBRL(result.feeAmountCents) + " registrada como despesa.");
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Falha ao conciliar taxa retida."),
+  });
   const unmatchMut = useMutation({
     mutationFn: (entryId: string) => unmatchFn({ data: { companyId, entryId } }),
     onSuccess: () => {
@@ -243,21 +260,22 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
 
   const entries = (entriesQ.data ?? []) as Entry[];
   const categories = categoriesQ.data ?? [];
-  const feeRows = entries.filter((entry) => entry.fee_type);
+  const feeRows = entries.filter((entry) => entry.fee_type || entry.fee_amount_cents > 0);
   const matchedCount = entries.filter((entry) => entry.reconciliation_status === "matched").length;
   const ignoredCount = entries.filter((entry) => entry.reconciliation_status === "ignored").length;
   const unmatchedCount = entries.filter((entry) => entry.reconciliation_status === "unmatched").length;
-  const totalFeesCents = feeRows.reduce((sum, entry) => sum + Math.abs(entry.amount_cents), 0);
+  const totalFeesCents = feeRows.reduce((sum, entry) => sum + (entry.fee_amount_cents > 0 ? entry.fee_amount_cents : Math.abs(entry.amount_cents)), 0);
   const creditsCents = entries.reduce((sum, entry) => sum + Math.max(0, entry.amount_cents), 0);
   const debitsCents = entries.reduce((sum, entry) => sum + Math.max(0, -entry.amount_cents), 0);
 
   const feeSummary = useMemo(() => {
     const grouped = new Map<string, { count: number; totalCents: number }>();
     feeRows.forEach((entry) => {
-      const current = grouped.get(entry.fee_type!) ?? { count: 0, totalCents: 0 };
+      const type = entry.fee_type ?? "card_mdr";
+      const current = grouped.get(type) ?? { count: 0, totalCents: 0 };
       current.count++;
-      current.totalCents += Math.abs(entry.amount_cents);
-      grouped.set(entry.fee_type!, current);
+      current.totalCents += entry.fee_amount_cents > 0 ? entry.fee_amount_cents : Math.abs(entry.amount_cents);
+      grouped.set(type, current);
     });
     return [...grouped.entries()].sort((a, b) => b[1].totalCents - a[1].totalCents);
   }, [feeRows]);
@@ -265,7 +283,7 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
   const visibleEntries = entries.filter((entry) => {
     if (filter === "unmatched") return entry.reconciliation_status === "unmatched" && !entry.fee_type;
     if (filter === "matched") return entry.reconciliation_status === "matched";
-    if (filter === "fees") return !!entry.fee_type;
+    if (filter === "fees") return !!entry.fee_type || entry.fee_amount_cents > 0;
     if (filter === "ignored") return entry.reconciliation_status === "ignored";
     return true;
   });
