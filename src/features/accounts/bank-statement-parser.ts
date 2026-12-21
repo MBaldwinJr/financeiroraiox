@@ -107,7 +107,7 @@ export function classifyBankFee(description: string, amountCents: number): {
     : null;
   if (/\biof\b/.test(value)) return { feeType: "iof", provider };
   if (/antecipacao|antecipacao de recebiveis/.test(value)) return { feeType: "anticipation", provider };
-  if (/mdr|taxa cartao|taxa credito|taxa debito|desconto cartao|desconto recebiveis/.test(value)) {
+  if (/mdr|taxa cartao|taxa credito|taxa debito|desconto cartao|desconto recebiveis|(?:cielo|pagbank|vero).*(?:taxa|tarifa|desconto)|(?:taxa|tarifa|desconto).*(?:cielo|pagbank|vero)/.test(value)) {
     return { feeType: "card_mdr", provider };
   }
   if (/tarifa pix|taxa pix|pix tarifa/.test(value)) return { feeType: "pix_fee", provider };
