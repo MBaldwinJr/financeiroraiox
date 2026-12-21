@@ -15,7 +15,7 @@ create table if not exists public.bank_statement_imports (
   entries_count integer not null default 0 check (entries_count >= 0),
   credit_total_cents bigint not null default 0,
   debit_total_cents bigint not null default 0,
-  status text not null default 'imported' check (status in ('imported', 'failed')),
+  status text not null default 'processing' check (status in ('processing', 'imported', 'failed')),
   error text,
   created_by uuid not null references auth.users(id),
   created_at timestamptz not null default now(),
@@ -71,7 +71,7 @@ create index if not exists bank_statement_entries_unmatched_idx
   on public.bank_statement_entries(company_id, bank_account_id, posted_at)
   where reconciliation_status = 'unmatched';
 
-create index if not exists bank_statement_entries_matched_transaction_idx
+create unique index if not exists bank_statement_entries_one_match_per_transaction
   on public.bank_statement_entries(matched_transaction_id)
   where matched_transaction_id is not null;
 
@@ -99,7 +99,13 @@ drop policy if exists bank_statement_imports_member_update on public.bank_statem
 create policy bank_statement_imports_member_update
   on public.bank_statement_imports for update to authenticated
   using (migration_stage.can_write(company_id))
-  with check (migration_stage.can_write(company_id));
+  with check (
+    migration_stage.can_write(company_id)
+    and exists (
+      select 1 from public.bank_accounts a
+      where a.id = bank_account_id and a.company_id = bank_statement_imports.company_id
+    )
+  );
 
 drop policy if exists bank_statement_entries_member_read on public.bank_statement_entries;
 create policy bank_statement_entries_member_read
@@ -123,7 +129,27 @@ drop policy if exists bank_statement_entries_member_update on public.bank_statem
 create policy bank_statement_entries_member_update
   on public.bank_statement_entries for update to authenticated
   using (migration_stage.can_write(company_id))
-  with check (migration_stage.can_write(company_id));
+  with check (
+    migration_stage.can_write(company_id)
+    and exists (
+      select 1 from public.bank_statement_imports i
+      where i.id = import_id
+        and i.company_id = bank_statement_entries.company_id
+        and i.bank_account_id = bank_statement_entries.bank_account_id
+    )
+    and exists (
+      select 1 from public.bank_accounts a
+      where a.id = bank_account_id and a.company_id = bank_statement_entries.company_id
+    )
+    and (
+      matched_transaction_id is null
+      or exists (
+        select 1 from public.transactions t
+        where t.id = matched_transaction_id
+          and t.company_id = bank_statement_entries.company_id
+      )
+    )
+  );
 
 grant select, insert, update on public.bank_statement_imports to authenticated;
 grant select, insert, update on public.bank_statement_entries to authenticated;
