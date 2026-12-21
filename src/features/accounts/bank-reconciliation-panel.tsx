@@ -372,7 +372,7 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
               <SelectContent>
                 {importsQ.data.map((item) => (
                   <SelectItem key={item.id} value={item.id}>
-                    {item.file_name} · {item.entries_count} mov. · {item.status}
+                    {item.file_name} · {item.entries_count} mov. · {item.duplicate_count} duplicadas · {item.status}
                   </SelectItem>
                 ))}
               </SelectContent>
