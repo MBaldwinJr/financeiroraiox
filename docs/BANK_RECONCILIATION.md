@@ -25,9 +25,10 @@
 - Cada linha recebe fingerprint dentro da importação.
 - Um lançamento financeiro não pode ser vinculado a mais de uma linha de extrato.
 - A conciliação não cria nem altera lançamentos automaticamente.
+- Em recebimentos líquidos identificados como liquidação de adquirente, o usuário pode confirmar a vinculação à receita bruta; o sistema registra a diferença como despesa de MDR, preservando a reconciliação líquida. Ao desfazer o vínculo, essa despesa gerada é estornada logicamente.
 - A criação de um lançamento a partir do extrato exige clique explícito e usa identificador determinístico para evitar duplicidade.
 - As tabelas novas usam RLS por empresa; não há acesso anônimo.
 
 ## Taxas
 
-A classificação inicial procura descrições de tarifas bancárias, PIX, TED/transferências, MDR/adquirentes, antecipação, IOF e juros. O relatório soma o que aparece no extrato. A taxa efetiva e a diferença contra a taxa esperada só são calculadas quando o usuário informa a base bruta e o percentual contratado; não são presumidos valores de contrato.
+A classificação inicial procura descrições de tarifas bancárias, PIX, TED/transferências, MDR/adquirentes, antecipação, IOF e juros. Em créditos líquidos identificados com adquirentes, o sistema também sugere conciliar a receita bruta com a diferença retida, registrando a diferença como despesa de MDR após confirmação. O relatório soma o que aparece no extrato. A taxa efetiva e a diferença contra a taxa esperada só são calculadas quando o usuário informa a base bruta e o percentual contratado; não são presumidos valores de contrato.
