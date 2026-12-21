@@ -147,6 +147,8 @@ export type Database = {
           external_id: string | null
           fee_base_amount_cents: number | null
           fee_provider: string | null
+          fee_amount_cents: number
+          fee_transaction_id: string | null
           fee_type: string | null
           fingerprint: string
           id: string
@@ -172,6 +174,8 @@ export type Database = {
           external_id?: string | null
           fee_base_amount_cents?: number | null
           fee_provider?: string | null
+          fee_amount_cents?: number
+          fee_transaction_id?: string | null
           fee_type?: string | null
           fingerprint: string
           id?: string
@@ -236,6 +240,13 @@ export type Database = {
           {
             foreignKeyName: "bank_statement_entries_matched_transaction_id_fkey"
             columns: ["matched_transaction_id"]
+            isOneToOne: false
+            referencedRelation: "transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bank_statement_entries_fee_transaction_id_fkey"
+            columns: ["fee_transaction_id"]
             isOneToOne: false
             referencedRelation: "transactions"
             referencedColumns: ["id"]
