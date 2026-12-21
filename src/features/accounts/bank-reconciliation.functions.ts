@@ -362,6 +362,7 @@ export const matchBankStatementEntry = createServerFn({ method: "POST" })
       .select("id,company_id,bank_account_id,amount_cents,kind,date")
       .eq("id", data.transactionId)
       .eq("company_id", data.companyId)
+      .eq("status", "paid")
       .is("deleted_at", null)
       .single();
     if (txError || !transaction) throw new Error("Lançamento financeiro não encontrado.");
