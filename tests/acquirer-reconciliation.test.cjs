@@ -222,3 +222,31 @@ test("repasse identificado em evidência privada bloqueia receita duplicada", as
     false,
   );
 });
+
+test("Vloz localiza quebras entre saldos e discrepâncias internas sem gerar ajustes", async () => {
+  const [, d] = await modules;
+  const rows = [
+    credit("plan", 300, 1400, 1700, { date: "2026-01-12" }),
+    credit("use", 200, 1700, 1500, { date: "2026-01-10" }),
+    credit("use", 200, 1700, 1500, { date: "2026-01-10", repeated: true }),
+    credit("plan", 500, 1200, 1700, { date: "2026-01-08" }),
+    credit("cashback", 100, 1000, 1100, { date: "2026-01-07" }),
+  ];
+  const audit = d.auditVloz(report("vloz-balance", { credits: rows }));
+  assert.equal(audit.repeated, 1);
+  assert.equal(audit.gaps.length, 2);
+  assert.equal(audit.gapDifference, 0);
+  assert.equal(audit.gaps[0].difference, -100);
+  assert.equal(audit.gaps[1].difference, 100);
+  assert.equal(audit.difference, 0);
+  assert.equal(audit.unexplainedDifference, 0);
+  const invalid = d.auditVloz(
+    report("vloz-balance", {
+      credits: [credit("plan", 100, 1000, 1097)],
+    }),
+  );
+  assert.equal(invalid.rowDifference, -3);
+  assert.equal(invalid.inconsistentRows.length, 1);
+  assert.equal(invalid.difference, -3);
+  assert.equal(invalid.unexplainedDifference, 0);
+});

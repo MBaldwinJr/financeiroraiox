@@ -522,6 +522,149 @@ export function AcquirerReconciliationPanel({
                         value={money(b.splitDifference)}
                       />
                     </div>
+                    {(b.gaps.length > 0 || b.inconsistentRows.length > 0) && (
+                      <div className="space-y-3 rounded-md border border-amber-500/40 bg-amber-500/5 p-3">
+                        <div className="flex items-start gap-2">
+                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+                          <div>
+                            <p className="text-sm font-semibold">
+                              Divergências na sequência de saldo
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              O saldo inicial de uma movimentação deve coincidir
+                              com o saldo final da anterior. As diferenças
+                              abaixo são evidências para revisão, não ajustes
+                              financeiros.
+                            </p>
+                          </div>
+                        </div>
+                        <div className="grid gap-2 sm:grid-cols-3">
+                          <Metric
+                            label="Quebras entre movimentos"
+                            value={money(b.gapDifference)}
+                          />
+                          <Metric
+                            label="Diferença interna das linhas"
+                            value={money(b.rowDifference)}
+                          />
+                          <Metric
+                            label="Diferença não localizada"
+                            value={money(b.unexplainedDifference)}
+                          />
+                        </div>
+                        {!!b.gaps.length && (
+                          <div className="max-h-64 overflow-auto">
+                            <table className="w-full text-xs">
+                              <thead className="sticky top-0 bg-background">
+                                <tr>
+                                  <th className="p-2 text-left">Entre datas</th>
+                                  <th className="p-2 text-right">
+                                    Saldo final anterior
+                                  </th>
+                                  <th className="p-2 text-right">
+                                    Saldo inicial seguinte
+                                  </th>
+                                  <th className="p-2 text-right">Diferença</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {b.gaps.map((g, j) => (
+                                  <tr key={j} className="border-t">
+                                    <td className="p-2">
+                                      {g.previousDate} → {g.nextDate}
+                                    </td>
+                                    <td className="p-2 text-right">
+                                      {money(g.previousClosing)}
+                                    </td>
+                                    <td className="p-2 text-right">
+                                      {money(g.nextOpening)}
+                                    </td>
+                                    <td className="p-2 text-right font-medium text-amber-500">
+                                      {money(g.difference)}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                        {!!b.inconsistentRows.length && (
+                          <div className="max-h-64 overflow-auto">
+                            <table className="w-full text-xs">
+                              <thead className="sticky top-0 bg-background">
+                                <tr>
+                                  <th className="p-2 text-left">Data</th>
+                                  <th className="p-2 text-right">
+                                    Saldo inicial
+                                  </th>
+                                  <th className="p-2 text-right">
+                                    Movimentação
+                                  </th>
+                                  <th className="p-2 text-right">
+                                    Saldo final
+                                  </th>
+                                  <th className="p-2 text-right">Diferença</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {b.inconsistentRows.map((r, j) => (
+                                  <tr key={j} className="border-t">
+                                    <td className="p-2">{r.date}</td>
+                                    <td className="p-2 text-right">
+                                      {money(r.opening)}
+                                    </td>
+                                    <td className="p-2 text-right">
+                                      {money(
+                                        r.kind === "use" ? -r.amount : r.amount,
+                                      )}
+                                    </td>
+                                    <td className="p-2 text-right">
+                                      {money(r.closing)}
+                                    </td>
+                                    <td className="p-2 text-right font-medium text-amber-500">
+                                      {money(r.difference)}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            exportRows(
+                              [
+                                ...b.gaps.map((g) => ({
+                                  tipo: "entre movimentos",
+                                  data_anterior: g.previousDate,
+                                  data_seguinte: g.nextDate,
+                                  saldo_anterior_centavos: g.previousClosing,
+                                  saldo_seguinte_centavos: g.nextOpening,
+                                  valor_movimentacao_centavos: null,
+                                  diferenca_centavos: g.difference,
+                                })),
+                                ...b.inconsistentRows.map((r) => ({
+                                  tipo: "linha",
+                                  data_anterior: r.date,
+                                  data_seguinte: r.date,
+                                  saldo_anterior_centavos: r.opening,
+                                  saldo_seguinte_centavos: r.closing,
+                                  valor_movimentacao_centavos:
+                                    r.kind === "use" ? -r.amount : r.amount,
+                                  diferenca_centavos: r.difference,
+                                })),
+                              ],
+                              "divergencias-saldo-vloz.csv",
+                            )
+                          }
+                        >
+                          <Download className="mr-2 h-4 w-4" /> Exportar
+                          divergências
+                        </Button>
+                      </div>
+                    )}
                     <p className="text-xs text-muted-foreground">
                       O saldo não compõe caixa livre. {b.repeated} transições
                       repetidas preservadas no relatório e excluídas do total
@@ -602,6 +745,34 @@ export function AcquirerReconciliationPanel({
                   novas vendas.
                 </p>
                 {bankQ.isLoading && <p>Carregando extratos bancários…</p>}
+                {bankQ.isError && (
+                  <p className="text-sm text-destructive">
+                    Não foi possível carregar os extratos. Nenhuma pendência
+                    abaixo representa confirmação de falta de pagamento.
+                  </p>
+                )}
+                {bankQ.isSuccess && (
+                  <div className="rounded-md border p-3 text-sm">
+                    <p className="font-medium">
+                      {(bankQ.data ?? []).length} conta(s) com movimentações
+                      importadas no período
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {(bankQ.data ?? []).length
+                        ? "As sugestões utilizam somente os extratos disponíveis. Importe todas as contas de recebimento antes de concluir que um repasse não foi recebido."
+                        : "Nenhum extrato bancário disponível para cruzamento. Importe as contas de recebimento."}
+                    </p>
+                    {!!bankQ.data?.length && (
+                      <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
+                        {bankQ.data.map((b) => (
+                          <li key={b.bank}>
+                            {b.bank}: {b.rows.length} movimentações
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
                 <div className="grid gap-2 sm:grid-cols-3">
                   <Metric
                     label="Sugestões exatas"
