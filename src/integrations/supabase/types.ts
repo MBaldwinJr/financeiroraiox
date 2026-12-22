@@ -14,6 +14,18 @@ export type Database = {
   }
   public: {
     Tables: {
+      acquirer_reconciliation_reports: {
+        Row: { id: string; company_id: string; created_by: string; created_at: string; file_name: string; file_sha256: string; kind: string; scope: string; period: string; report: Json }
+        Insert: { id?: string; company_id: string; created_by: string; created_at?: string; file_name: string; file_sha256: string; kind: string; scope: string; period: string; report: Json }
+        Update: { report?: Json }
+        Relationships: [{
+          foreignKeyName: "acquirer_reconciliation_reports_company_id_fkey"
+          columns: ["company_id"]
+          isOneToOne: false
+          referencedRelation: "companies"
+          referencedColumns: ["id"]
+        }]
+      }
       bank_accounts: {
         Row: {
           color: string | null
@@ -1248,3 +1260,4 @@ export const Constants = {
     },
   },
 } as const
+

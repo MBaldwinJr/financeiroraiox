@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx";
 import * as pdfjs from "pdfjs-dist";
+import { parseKnownBankPdf, isAcquirerReport, nonOperatingMovement } from "./statement-pdf-layouts";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -51,7 +52,7 @@ export function parseBrazilianMoney(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) return Math.round(value * 100);
   const original = String(value).trim();
   if (!original) return null;
-  const negative = /^\s*-/.test(original) || /^\s*\(.*\)\s*$/.test(original) || /\bD(?:EBITO)?\s*$/i.test(original);
+  const negative = /^\s*-/.test(original) || /-\s*$/.test(original) || /^\s*\(.*\)\s*$/.test(original) || /D(?:EBITO)?\s*$/i.test(original);
   let text = original.replace(/R\$\s*/gi, "").replace(/BRL/gi, "").replace(/[^\d,.-]/g, "");
   if (!text || !/\d/.test(text)) return null;
   const comma = text.lastIndexOf(",");
@@ -115,7 +116,8 @@ export function classifyBankFee(description: string, amountCents: number): {
   if (/tarifa.*(ted|doc)|taxa.*(ted|doc)|(ted|doc).*(tarifa|taxa)|transferencia.*tarifa|tarifa.*transferencia/.test(value)) {
     return { feeType: "transfer_fee", provider };
   }
-  if (/juros|encargo financeiro/.test(value)) return { feeType: "interest", provider };
+  if (/cbr liquidacao|tar agrupadas/.test(value)) return { feeType: "bank_tariff", provider };
+  if (/juros|encargo financeiro|pagto cm contr rotativ|transferencia encargos conta unica|encargos c garantida/.test(value)) return { feeType: "interest", provider };
   if (/tarifa|cesta|manutencao|pacote servicos|servicos bancarios|anuidade/.test(value)) {
     return { feeType: "bank_tariff", provider };
   }
@@ -135,7 +137,7 @@ function row(
   const normalizedDescription = normalize(description);
   if (!postedAt || !description.trim() || amountCents === null || amountCents === 0) return null;
   if (/saldo anterior|saldo final|saldo do dia|saldo atual|total de lancamentos/.test(normalizedDescription)) return null;
-  const fee = classifyBankFee(description, amountCents);
+  const fee = nonOperatingMovement(description) ? {feeType:null,provider:null} : classifyBankFee(description, amountCents);
   return {
     postedAt,
     description: description.trim().slice(0, 500),
@@ -276,9 +278,12 @@ function parseCsv(text: string): ParsedBankStatementRow[] {
   return parseMatrix(matrix);
 }
 
-async function parsePdf(file: File): Promise<{ rows: ParsedBankStatementRow[]; warnings: string[] }> {
-  const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
+export async function extractStatementPdfLines(file: File): Promise<string[]> {
+  if (file.size > 15 * 1024 * 1024) throw new Error("O arquivo excede 15 MB.");
+  const loadingTask = pdfjs.getDocument({ data: await file.arrayBuffer() });
+  const pdf = await loadingTask.promise;
   const lines: string[] = [];
+  try {
   for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
     const page = await pdf.getPage(pageNumber);
     const content = await page.getTextContent();
@@ -295,6 +300,21 @@ async function parsePdf(file: File): Promise<{ rows: ParsedBankStatementRow[]; w
     }
   }
 
+  return lines;
+  } finally { await loadingTask.destroy(); }
+}
+
+async function parsePdf(file: File): Promise<{ rows: ParsedBankStatementRow[]; warnings: string[]; opening?: number|null; closing?: number|null }> {
+  const lines = await extractStatementPdfLines(file);
+  if (isAcquirerReport(lines.slice(0,100).join("\n"))) throw new Error("Envie relatórios de adquirentes e Vloz na auditoria de adquirentes.");
+  const layout = parseKnownBankPdf(lines);
+  if (layout) {
+    const rows = layout.rows.flatMap(r => {
+      const parsed = row(r.date,r.description,r.amount,{sourceLine:r.source,bank:layout.bank},null,r.reference,r.balance);
+      return parsed ? [parsed] : [];
+    });
+    return { rows, opening:layout.opening, closing:layout.closing, warnings:[layout.bank+" — layout específico identificado.",...layout.warnings] };
+  }
   const rows: ParsedBankStatementRow[] = [];
   const amountPattern = /-?\(?\d{1,3}(?:\.\d{3})*,\d{2}\)?|-?\d+,\d{2}/g;
   for (const lineText of lines) {
@@ -331,6 +351,7 @@ function buildResult(format: BankStatementFormat, rows: ParsedBankStatementRow[]
   if (rows.length > 10000) throw new Error("O extrato contém mais de 10.000 movimentações. Divida o período em arquivos menores.");
   const dates = rows.map((r) => r.postedAt).sort();
   const balances = rows.filter((r) => r.balanceCents !== null);
+  const descending = rows.length>1 && rows[0].postedAt > rows[rows.length-1].postedAt;
   return {
     format,
     rows,
@@ -339,7 +360,7 @@ function buildResult(format: BankStatementFormat, rows: ParsedBankStatementRow[]
     // O primeiro saldo da linha não é necessariamente o saldo de abertura.
     // Só persistimos o saldo final observado; saldo inicial fica para conferência manual.
     openingBalanceCents: null,
-    closingBalanceCents: balances[balances.length - 1]?.balanceCents ?? null,
+    closingBalanceCents: (descending ? balances[0] : balances[balances.length - 1])?.balanceCents ?? null,
     warnings,
   };
 }
@@ -366,7 +387,10 @@ export async function parseBankStatementFile(file: File): Promise<ParsedBankStat
   }
   if (extension === "pdf") {
     const parsed = await parsePdf(file);
-    return buildResult("pdf", parsed.rows, parsed.warnings);
+    const result = buildResult("pdf", parsed.rows, parsed.warnings);
+    if (parsed.opening !== undefined) result.openingBalanceCents = parsed.opening;
+    if (parsed.closing !== undefined) result.closingBalanceCents = parsed.closing;
+    return result;
   }
   throw new Error("Formato não suportado. Envie OFX, QFX, CSV, TXT, XLS, XLSX ou PDF.");
 }
@@ -375,3 +399,4 @@ export async function sha256File(file: File): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
+

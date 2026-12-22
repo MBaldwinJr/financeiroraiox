@@ -1,0 +1,224 @@
+"use strict";
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const modules = Promise.all([
+  import("../src/features/accounts/statement-pdf-layouts.ts"),
+  import("../src/features/accounts/acquirer-reconciliation.domain.ts"),
+]);
+const period = "2026-01-01/2026-01-31";
+const scope = "00000000000100";
+const id = "11111111222233334444555555555555";
+const report = (kind, extra = {}) => ({
+  kind,
+  scope,
+  period,
+  rows: [],
+  events: [],
+  credits: [],
+  warnings: [],
+  declaredCount: null,
+  declaredNet: null,
+  ...extra,
+});
+const event = (type, bucket, amount, ownRemittance = false) => ({
+  id,
+  date: "2026-01-05",
+  time: "10:00:00",
+  type,
+  bucket,
+  amount,
+  source: "synthetic",
+  ownRemittance,
+});
+const credit = (kind, amount, opening, closing, extra = {}) => ({
+  date: "2026-01-05",
+  kind,
+  amount,
+  opening,
+  closing,
+  order: "1234567890",
+  invoice: "123456789-0",
+  source: "synthetic",
+  repeated: false,
+  ...extra,
+});
+const sale = {
+  id,
+  date: "2026-01-05",
+  merchant: scope,
+  gross: 10000,
+  fees: 250,
+  net: 9750,
+  split: 3900,
+  bank: 5850,
+  cashback: 0,
+  category: "Venda",
+  status: "reportado",
+  source: "synthetic",
+};
+test("40% do líquido liberado não é taxa nem nova receita; cruza identificador e CNPJ", async () => {
+  const [, d] = await modules;
+  const pg = report("pagbank", {
+    scope: scope + ":2",
+    events: [
+      event("VENDA", "A RECEBER", 10000),
+      event("TAXA DE INTERMEDIACAO", "A RECEBER", -250),
+      event("PAGAMENTO LIBERADO", "DISPONIVEL", 9750),
+      event("SPLIT DE 40%", "DISPONIVEL", -3900),
+    ],
+  });
+  const a = d.reconcileAcquirers([
+    pg,
+    report("vloz-sales", { rows: [sale] }),
+    report("vloz-balance", { credits: [credit("plan", 3900, 1000, 4900)] }),
+  ]);
+  assert.equal(a.pg[0].expectedSplit, 3900);
+  assert.equal(a.pg[0].fees, 250);
+  assert.equal(a.matches[0].status, "conciliado");
+  assert.equal(a.balanceReports[0].splitDifference, 0);
+  assert.equal(
+    d.reconcileAcquirers([
+      pg,
+      report("vloz-sales", { scope: "99999999999999", rows: [sale] }),
+    ]).matches[0].status,
+    "pendente",
+  );
+});
+test("saldo restrito: cashback separado, abatimentos repetidos e divergência", async () => {
+  const [, d] = await modules;
+  const use = credit("use", 2000, 6000, 4000);
+  const a = d.auditVloz(
+    report("vloz-balance", {
+      credits: [
+        use,
+        { ...use, repeated: true, invoice: "123456788-0" },
+        credit("cashback", 500, 5500, 6000),
+        credit("plan", 4500, 1000, 5500),
+      ],
+    }),
+  );
+  assert.equal(a.used, 2000);
+  assert.equal(a.cashback, 500);
+  assert.equal(a.repeated, 1);
+  assert.equal(a.difference, 0);
+  assert.equal(
+    d.auditVloz(
+      report("vloz-balance", {
+        credits: [{ ...use, closing: 3999 }, credit("plan", 5000, 1000, 6000)],
+      }),
+    ).difference,
+    -1,
+  );
+});
+test("repasse próprio: somente sugestão exata; movimento não é reutilizado", async () => {
+  const [, d] = await modules;
+  const pg = report("pagbank", {
+    events: [
+      event("EMPRESA EXEMPLO", "DISPONIVEL", -5850, true),
+      event("LIBERACAO DE SALDO EM CONTA", "DISPONIVEL", -5850),
+    ],
+  });
+  const b = {
+    bank: "Banco Teste",
+    opening: null,
+    closing: null,
+    warnings: [],
+    rows: [
+      {
+        date: "2026-01-05",
+        description: "PAGBANK PIX " + scope,
+        amount: 5850,
+        balance: null,
+        reference: null,
+        source: "synthetic",
+      },
+    ],
+  };
+  const m = d.reconcileBankDeposits([pg], [b]);
+  assert.equal(m.filter((x) => x.status === "sugestão exata").length, 1);
+  assert.equal(m.filter((x) => x.status === "pendente").length, 1);
+  assert.equal(
+    d.reconcileBankDeposits([pg], [{ ...b, rows: [...b.rows, ...b.rows] }])[0]
+      .status,
+    "pendente",
+  );
+});
+test("Cielo consolidado e individual não podem ser somados duas vezes", async () => {
+  const [, d] = await modules;
+  const row = { ...sale, status: "Pago", source: "synthetic Cielo" };
+  const a = d.reconcileAcquirers([
+    report("cielo", { scope: scope + ":ROOT", rows: [row] }),
+    report("cielo", { scope: scope + ":12345", rows: [row] }),
+  ]);
+  assert.equal(a.sales.length, 1);
+  assert.equal(a.warnings.length, 1);
+});
+test("Vloz não pode ser importado como extrato bancário; sinais monetários preservados", async () => {
+  const [b] = await modules;
+  assert.throws(() => b.parseKnownBankPdf(["RELATÓRIO SALDO"]), /adquirente/);
+  assert.deepEqual(
+    b.amounts("1.234,50D R$ 12,01 -40,00 10,00-").map((x) => x.value),
+    [-123450, 1201, -4000, -1000],
+  );
+  assert.equal(b.nonOperatingMovement("RESGATE RDC"), true);
+  assert.equal(b.nonOperatingMovement("SPLIT DE 40%"), true);
+});
+test("sugestão fornecedor exige código exato, sem baixa ou alteração de título", async () => {
+  const [, d] = await modules;
+  const c = credit("use", 2000, 4000, 2000);
+  const t = {
+    id: "synthetic",
+    date: "2026-01-01",
+    description: "NF 123456789-0",
+    notes: null,
+    supplier: "Votorantim",
+    amount: 5000,
+    status: "pending",
+  };
+  assert.equal(d.suggestSupplierTitles([c], [t])[0].candidates.length, 1);
+  assert.equal(
+    d.suggestSupplierTitles([c], [{ ...t, supplier: "Outro fornecedor" }])[0]
+      .candidates.length,
+    0,
+  );
+  assert.equal(
+    d.suggestSupplierTitles([c], [t, { ...t, id: "another" }])[0].candidates
+      .length,
+    0,
+  );
+});
+test("evidências privadas são append-only, isoladas por empresa e não lançam contabilidade", () => {
+  const s = fs.readFileSync(
+    path.join(
+      __dirname,
+      "../supabase/migrations/20261222170000_acquirer_reconciliation.sql",
+    ),
+    "utf8",
+  );
+  assert.match(s, /enable row level security/i);
+  assert.match(s, /grant select, insert .* to authenticated/i);
+  assert.match(s, /migration_stage\.is_member\(company_id\)/);
+  assert.match(s, /migration_stage\.can_write\(company_id\)/);
+  assert.doesNotMatch(s, /grant .* to anon|insert into public\.transactions/i);
+});
+
+test("repasse identificado em evidência privada bloqueia receita duplicada", async () => {
+  const [, d] = await modules;
+  const pg = report("pagbank", {
+    events: [event("EMPRESA EXEMPLO", "DISPONIVEL", -5850, true)],
+  });
+  const check = d.ownRemittanceMatcher([pg]);
+  const movement = {
+    posted_at: "2026-01-05",
+    amount_cents: 5850,
+    description: "PIX RECEBIDO " + scope,
+  };
+  assert.equal(check(movement), true);
+  assert.equal(check({ ...movement, amount_cents: 5851 }), false);
+  assert.equal(
+    check({ ...movement, description: "PIX RECEBIDO OUTRO CLIENTE" }),
+    false,
+  );
+});

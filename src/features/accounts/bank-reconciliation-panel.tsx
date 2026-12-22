@@ -37,6 +37,7 @@ import {
   sha256File,
   type ParsedBankStatement,
 } from "@/features/accounts/bank-statement-parser";
+import { nonOperatingMovement } from "./statement-pdf-layouts";
 import { expectedFeeCents, feeRateBps } from "@/features/accounts/bank-reconciliation.domain";
 import { formatBRL, toCents } from "@/lib/money";
 
@@ -47,6 +48,7 @@ interface Props {
 }
 
 type Entry = {
+  assetTransfer?: boolean;
   id: string;
   posted_at: string;
   description: string;
@@ -101,6 +103,7 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileHash, setFileHash] = useState<string | null>(null);
   const [parsing, setParsing] = useState(false);
+  const [confirmed,setConfirmed]=useState(false);
   const [selectedImportId, setSelectedImportId] = useState<string | null>(null);
   const [filter, setFilter] = useState("unmatched");
   const [categoryByEntry, setCategoryByEntry] = useState<Record<string, string>>({});
@@ -243,6 +246,8 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
   async function handleFile(file: File | undefined) {
     if (!file) return;
     setParsing(true);
+    setConfirmed(false);
+    setFileHash(null);
     setParsed(null);
     setSelectedFile(file);
     try {
@@ -324,7 +329,7 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
           <div className="flex items-end">
             <Button
               onClick={() => importMut.mutate()}
-              disabled={!parsed || importMut.isPending || parsing}
+              disabled={!parsed || !confirmed || importMut.isPending || parsing}
               className="w-full md:w-auto"
             >
               {parsing || importMut.isPending
@@ -362,7 +367,7 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
                   <tr><th className="p-2 text-left">Data</th><th className="p-2 text-left">Descrição</th><th className="p-2 text-right">Valor</th><th className="p-2 text-left">Classificação</th></tr>
                 </thead>
                 <tbody>
-                  {parsed.rows.slice(0, 8).map((row, index) => (
+                  {parsed.rows.map((row, index) => (
                     <tr key={index} className="border-t border-border/40">
                       <td className="p-2 whitespace-nowrap">{row.postedAt}</td>
                       <td className="p-2">{row.description}</td>
@@ -373,7 +378,12 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
                 </tbody>
               </table>
             </div>
-            {parsed.rows.length > 8 && <p className="text-xs text-muted-foreground">Exibindo 8 de {parsed.rows.length} linhas na prévia.</p>}
+            <div className="grid gap-2 sm:grid-cols-3">
+              <p className="text-xs">Saldo inicial: {parsed.openingBalanceCents===null?"Não identificado":formatBRL(parsed.openingBalanceCents)}</p>
+              <p className="text-xs">Saldo final: {parsed.closingBalanceCents===null?"Não identificado":formatBRL(parsed.closingBalanceCents)}</p>
+              <p className="text-xs">Diferença: {parsed.openingBalanceCents===null||parsed.closingBalanceCents===null?"A conferir":formatBRL(parsed.closingBalanceCents-parsed.openingBalanceCents-parsed.rows.reduce((n,r)=>n+r.amountCents,0))}</p>
+            </div>
+            <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Confirmei conta, período, lançamentos e saldos; importar apenas para conferência.</label>
           </div>
         )}
 
@@ -523,6 +533,7 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
                                     </div>
                                   )}
                                   <div className="space-y-1">
+                                    {(entry.assetTransfer||nonOperatingMovement(entry.description)) && <p className="text-xs text-amber-500">Movimento patrimonial: não criar receita/despesa.</p>}
                                     <Select value={categoryId} onValueChange={(value) => setCategoryByEntry((prev) => ({ ...prev, [entry.id]: value }))}>
                                       <SelectTrigger className="h-8"><SelectValue placeholder="Categoria para novo lançamento" /></SelectTrigger>
                                       <SelectContent>
@@ -530,7 +541,7 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
                                       </SelectContent>
                                     </Select>
                                     <div className="flex flex-wrap gap-1">
-                                      <Button size="sm" variant="outline" disabled={createTxMut.isPending || !categoryId} onClick={() => createTxMut.mutate({ entryId: entry.id, categoryId })}>
+                                      <Button size="sm" variant="outline" disabled={createTxMut.isPending || !categoryId || entry.assetTransfer || nonOperatingMovement(entry.description) || (entry.amount_cents>0&&/cielo|pagbank|pag seguro|pagseguro|vero|banricompras|banricard|votoran/i.test(entry.description))} onClick={() => createTxMut.mutate({ entryId: entry.id, categoryId })}>
                                         <PlusCircle className="mr-1 h-3 w-3" /> Criar lançamento
                                       </Button>
                                       <Button size="sm" variant="ghost" onClick={() => ignoreMut.mutate(entry.id)} disabled={ignoreMut.isPending}>Ignorar</Button>
@@ -630,3 +641,4 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
     </Card>
   );
 }
+
