@@ -45,6 +45,7 @@ interface Props {
   companyId: string;
   account: { id: string; name: string };
   onClose: () => void;
+  initialImportId?: string;
 }
 
 type Entry = {
@@ -97,14 +98,14 @@ function normalizeCategory(value: string): string {
   return value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }
 
-export function BankReconciliationPanel({ companyId, account, onClose }: Props) {
+export function BankReconciliationPanel({ companyId, account, onClose, initialImportId }: Props) {
   const qc = useQueryClient();
   const [parsed, setParsed] = useState<ParsedBankStatement | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileHash, setFileHash] = useState<string | null>(null);
   const [parsing, setParsing] = useState(false);
   const [confirmed,setConfirmed]=useState(false);
-  const [selectedImportId, setSelectedImportId] = useState<string | null>(null);
+  const [selectedImportId, setSelectedImportId] = useState<string | null>(initialImportId??null);
   const [filter, setFilter] = useState("unmatched");
   const [categoryByEntry, setCategoryByEntry] = useState<Record<string, string>>({});
   const [baseByEntry, setBaseByEntry] = useState<Record<string, string>>({});
@@ -156,6 +157,7 @@ export function BankReconciliationPanel({ companyId, account, onClose }: Props) 
         data: {
           companyId,
           bankAccountId: account.id,
+          accountIdentity: parsed.accountIdentity??undefined,
           fileName: selectedFile.name,
           fileHash,
           fileFormat: parsed.format,

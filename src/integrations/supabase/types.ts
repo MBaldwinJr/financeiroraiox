@@ -33,11 +33,23 @@ export type Database = {
           created_at: string
           id: string
           initial_balance_cents: number
+          statement_identity_key: string | null
+          statement_bank: string | null
+          statement_branch: string | null
+          statement_last4: string | null
+          statement_holder: string | null
+          statement_opening_known: boolean | null
           name: string
           type: string
           updated_at: string
         }
         Insert: {
+          statement_identity_key?: string | null
+          statement_bank?: string | null
+          statement_branch?: string | null
+          statement_last4?: string | null
+          statement_holder?: string | null
+          statement_opening_known?: boolean | null
           color?: string | null
           company_id: string
           created_at?: string
@@ -48,6 +60,12 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          statement_identity_key?: string | null
+          statement_bank?: string | null
+          statement_branch?: string | null
+          statement_last4?: string | null
+          statement_holder?: string | null
+          statement_opening_known?: boolean | null
           color?: string | null
           company_id?: string
           created_at?: string

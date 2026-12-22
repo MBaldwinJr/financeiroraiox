@@ -36,7 +36,7 @@ export const listBankAccounts = createServerFn({ method: "GET" })
   .handler(async ({ context, data }) => {
     const { data: rows, error } = await context.supabase
       .from("bank_accounts")
-      .select("id, name, type, initial_balance_cents, color")
+      .select("id, name, type, initial_balance_cents, color, statement_bank, statement_branch, statement_last4, statement_holder, statement_opening_known")
       .eq("company_id", data.companyId)
       .order("name");
     if (error) throw new Error(error.message);
@@ -138,3 +138,4 @@ export const createCategory = createServerFn({ method: "POST" })
     if (error) throw new Error(error.message);
     return { ok: true };
   });
+

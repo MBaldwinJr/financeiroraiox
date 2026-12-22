@@ -1,6 +1,6 @@
 import { useServerFn } from "@tanstack/react-start";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ArrowLeftRight, Plus, Wallet } from "lucide-react";
 
@@ -19,6 +19,7 @@ import {
 import { createBankAccount, listBankAccounts } from "@/features/catalog/catalog.functions";
 import { formatBRL, toCents } from "@/lib/money";
 import { AcquirerReconciliationPanel } from "./acquirer-reconciliation-panel";
+import { StatementIntakePanel } from "./statement-intake-panel";
 import { BankReconciliationPanel } from "@/features/accounts/bank-reconciliation-panel";
 
 export function BankAccountsPage() {
@@ -31,6 +32,12 @@ export function BankAccountsPage() {
   const [name, setName] = useState("");
   const [balance, setBalance] = useState("0");
   const [reconciliationAccountId, setReconciliationAccountId] = useState<string | null>(null);
+  const [selectedImportId,setSelectedImportId]=useState<string|undefined>();
+  const reconciliationRef=useRef<HTMLDivElement>(null);
+  useEffect(()=>{setReconciliationAccountId(null);setSelectedImportId(undefined);setAcquirersOpen(false);},[companyId]);
+  useEffect(()=>{if(reconciliationAccountId||acquirersOpen)reconciliationRef.current?.scrollIntoView({behavior:"smooth",block:"start"});},[reconciliationAccountId,acquirersOpen,selectedImportId]);
+  const openBank=(id:string,importId?:string)=>{setAcquirersOpen(false);setSelectedImportId(importId);setReconciliationAccountId(id);};
+  const openAcquirers=()=>{setReconciliationAccountId(null);setSelectedImportId(undefined);setAcquirersOpen(true);};
 
   const accounts = useQuery({
     queryKey: ["bank-accounts", companyId],
@@ -63,14 +70,15 @@ export function BankAccountsPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Contas Bancárias</h1>
           <p className="text-sm text-muted-foreground">
-            Cadastre caixa, bancos e carteiras digitais.
+            Importe extratos, identifique contas e confira a conciliação bancária e de adquirentes.
           </p>
         </div>
-        <Button variant="outline" onClick={()=>setAcquirersOpen(v=>!v)}><ArrowLeftRight className="mr-2 h-4 w-4"/> Adquirentes e Vloz</Button>
+        <div className="flex flex-wrap gap-2">
+        <Button variant={acquirersOpen?"default":"outline"} onClick={()=>acquirersOpen?setAcquirersOpen(false):openAcquirers()}><ArrowLeftRight className="mr-2 h-4 w-4"/> Conciliação de adquirentes e Vloz</Button>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
-            <Button>
-              <Plus className="mr-2 h-4 w-4" /> Nova conta
+            <Button variant="outline">
+              <Plus className="mr-2 h-4 w-4" /> Nova conta manual
             </Button>
           </DialogTrigger>
           <DialogContent>
@@ -107,7 +115,12 @@ export function BankAccountsPage() {
             </form>
           </DialogContent>
         </Dialog>
+        </div>
       </header>
+
+      {companyId&&<StatementIntakePanel key={companyId} companyId={companyId} accounts={accounts.data??[]} onOpenBank={openBank} onOpenAcquirers={openAcquirers}/>}
+      {accounts.isError&&<p className="text-sm text-destructive">Não foi possível carregar as contas. Recarregue a página.</p>}
+      <div className="flex items-center justify-between"><h2 className="text-lg font-semibold">Contas cadastradas</h2><span className="text-sm text-muted-foreground">{accounts.data?.length??0} contas</span></div>
 
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {(accounts.data ?? []).map((a) => (
@@ -121,16 +134,18 @@ export function BankAccountsPage() {
             <CardContent>
               <p className="text-xs text-muted-foreground">Saldo inicial</p>
               <p className="numeric mt-1 text-xl font-bold">
-                {formatBRL(a.initial_balance_cents)}
+                {a.statement_opening_known===false?"Não informado":formatBRL(a.initial_balance_cents)}
               </p>
-              <p className="mt-2 text-xs uppercase text-muted-foreground">{a.type}</p>
+              <p className="mt-2 text-xs uppercase text-muted-foreground">{/\bvloz\b/i.test(a.name)?"Crédito de fornecedor":a.type==="bank"?"Banco":a.type==="cash"?"Caixa":a.type}</p>
+              {a.statement_holder&&<p className="mt-1 text-xs text-muted-foreground">{a.statement_holder}</p>}
+              {a.statement_bank&&<p className="mt-1 text-xs text-muted-foreground">Ag. {a.statement_branch} · Conta …{a.statement_last4}</p>}
               {/\bvloz\b/i.test(a.name) && <p className="text-xs text-amber-500">Crédito vinculado a fornecedor — não é caixa livre</p>}
-              {/\bvloz\b/i.test(a.name) ? <Button size="sm" variant="outline" className="mt-4 w-full" onClick={()=>setAcquirersOpen(true)}>Conciliar Saldo Vloz</Button> : a.type !== "cash" && (
+              {/\bvloz\b/i.test(a.name) ? <Button size="sm" variant="outline" className="mt-4 w-full" onClick={openAcquirers}>Conciliar Saldo Vloz</Button> : a.type !== "cash" && (
                 <Button
                   size="sm"
                   variant={reconciliationAccountId === a.id ? "default" : "outline"}
                   className="mt-4 w-full"
-                  onClick={() => setReconciliationAccountId((current) => current === a.id ? null : a.id)}
+                  onClick={() => reconciliationAccountId===a.id?setReconciliationAccountId(null):openBank(a.id)}
                 >
                   <ArrowLeftRight className="mr-2 h-3.5 w-3.5" />
                   {reconciliationAccountId === a.id ? "Fechar conciliação" : "Conciliar extrato"}
@@ -143,10 +158,12 @@ export function BankAccountsPage() {
           <p className="text-sm text-muted-foreground">Nenhuma conta cadastrada.</p>
         )}
       </section>
+      <div ref={reconciliationRef} className="scroll-mt-4" />
       {acquirersOpen && companyId && <AcquirerReconciliationPanel key={companyId} companyId={companyId} onClose={()=>setAcquirersOpen(false)}/>}
       {reconciliationAccountId && companyId && (
         <BankReconciliationPanel
-          key={reconciliationAccountId}
+          key={reconciliationAccountId+":"+(selectedImportId??"latest")}
+          initialImportId={selectedImportId}
           companyId={companyId}
           account={{
             id: reconciliationAccountId,

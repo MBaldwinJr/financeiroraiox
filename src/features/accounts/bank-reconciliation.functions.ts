@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { fetchAllRows } from "@/lib/supabase-paginate";
 import { findStatementMatchSuggestions } from "@/features/accounts/bank-reconciliation.domain";
+import { normalizeStatementIdentity } from "./statement-account-identity";
 import { nonOperatingMovement } from "./statement-pdf-layouts";
 import { ownRemittanceEvidence, ownRemittanceMatcher, type Report } from "./acquirer-reconciliation.domain";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -26,7 +27,13 @@ const ImportRowSchema = z.object({
 
 const CreateImportSchema = z.object({
   companyId: z.string().uuid(),
-  bankAccountId: z.string().uuid(),
+  bankAccountId: z.string().uuid().optional(),
+  accountIdentity: z.object({
+    institution: z.string().min(1).max(100),
+    branch: z.string().min(1).max(30),
+    account: z.string().min(1).max(30),
+    holder: z.string().max(120).optional(),
+  }).optional(),
   fileName: z.string().min(1).max(250),
   fileHash: z.string().regex(/^[a-f0-9]{64}$/i),
   fileFormat: z.enum(["ofx", "csv", "xlsx", "pdf"]),
@@ -35,7 +42,7 @@ const CreateImportSchema = z.object({
   openingBalanceCents: z.number().int().nullable().optional(),
   closingBalanceCents: z.number().int().nullable().optional(),
   rows: z.array(ImportRowSchema).min(1).max(10000),
-});
+}).refine(x=>!!x.bankAccountId||!!x.accountIdentity,"Identifique a conta do extrato antes de importar.");
 
 function normalize(value: string | null | undefined): string {
   return (value ?? "")
@@ -75,29 +82,75 @@ async function isOwnRepasse(client:SupabaseClient<Database>,companyId:string,ent
   return ownRemittanceEvidence(await ownRemittanceReports(client,companyId,entry.posted_at,entry.posted_at),entry);
 }
 
+// Resolve account on the server within the authenticated company. The unique
+// identity index handles simultaneous uploads without overwriting initial balance.
+async function resolveStatementAccount(client: SupabaseClient<Database>, data:z.infer<typeof CreateImportSchema>){
+  const identity=data.accountIdentity?normalizeStatementIdentity(data.accountIdentity):null;
+  if(data.accountIdentity&&!identity)throw new Error("Identificação bancária inválida. Confira agência e conta.");
+  const key=identity?createHash("sha256").update(data.companyId+"|"+identity.key).digest("hex"):null;
+  const metadata=identity&&key?{
+    statement_identity_key:key,statement_bank:identity.bank,statement_branch:identity.branch,
+    statement_last4:identity.account.slice(-4),statement_holder:identity.holder||null,
+  }:null;
+  // An identical file may not be imported into another account, even if a
+  // manual account was used before the automatic identification feature.
+  const {data:prior,error:priorError}=await client.from("bank_statement_imports").select("bank_account_id")
+    .eq("company_id",data.companyId).eq("file_sha256",data.fileHash.toLowerCase()).limit(3);
+  if(priorError)throw new Error(priorError.message);
+  const priorIds=[...new Set((prior??[]).map(x=>x.bank_account_id))];
+  if(priorIds.length>1)throw new Error("Arquivo encontrado em mais de uma conta; confira as importações anteriores.");
+  if(data.bankAccountId&&priorIds[0]&&data.bankAccountId!==priorIds[0])throw new Error("Este arquivo já pertence a outra conta bancária.");
+  const selectedId=data.bankAccountId??priorIds[0];
+  if(selectedId){
+    const {data:selected,error}=await client.from("bank_accounts").select("id,name,type,statement_identity_key")
+      .eq("id",selectedId).eq("company_id",data.companyId).single();
+    if(error||!selected||selected.type==="cash"||selected.type==="supplier_credit"||/\bvloz\b/i.test(selected.name))throw new Error("Conta bancária não encontrada ou incompatível com extrato bancário.");
+    if(key&&selected.statement_identity_key&&selected.statement_identity_key!==key)throw new Error("O banco, a agência ou a conta do arquivo não corresponde à conta selecionada.");
+    if(metadata&&!selected.statement_identity_key){
+      const {data:bound,error:bindError}=await client.from("bank_accounts").update(metadata)
+        .eq("company_id",data.companyId).eq("id",selected.id).is("statement_identity_key",null).select("id").maybeSingle();
+      if(bindError?.code==="23505")throw new Error("Esta conta já está cadastrada. Use a importação automática.");
+      if(bindError||!bound)throw new Error(bindError?.message??"Identificação alterada durante a importação; tente novamente.");
+    }
+    return {id:selected.id,created:false};
+  }
+  if(!metadata||!identity||!key)throw new Error("O extrato não informa banco, agência e conta. Selecione uma conta existente ou complete a identificação.");
+  const find=()=>client.from("bank_accounts").select("id").eq("company_id",data.companyId).eq("statement_identity_key",key).maybeSingle();
+  const {data:existing,error:lookupError}=await find();
+  if(lookupError)throw new Error(lookupError.message);
+  if(existing)return {id:existing.id,created:false};
+  const name=(identity.bank+" • Ag "+identity.branch+" • Cc …"+identity.account.slice(-4)).slice(0,120);
+  const {data:created,error}=await client.from("bank_accounts").insert({
+    company_id:data.companyId,type:"bank",name,initial_balance_cents:data.openingBalanceCents??0,
+    statement_opening_known:data.openingBalanceCents!=null,...metadata,
+  }).select("id").single();
+  if(error?.code==="23505"){
+    const {data:raced,error:raceError}=await find();
+    if(raced&&!raceError)return {id:raced.id,created:false};
+  }
+  if(error||!created)throw new Error(error?.message??"Não foi possível cadastrar a conta.");
+  return {id:created.id,created:true};
+}
+
 export const createBankStatementImport = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => CreateImportSchema.parse(input))
   .handler(async ({ context, data }) => {
     const client = context.supabase;
-    const { data: account, error: accountError } = await client
-      .from("bank_accounts")
-      .select("id")
-      .eq("id", data.bankAccountId)
-      .eq("company_id", data.companyId)
-      .single();
-    if (accountError || !account) throw new Error("Conta bancária não encontrada ou sem permissão.");
+    const account = await resolveStatementAccount(client,data);
+    const bankAccountId=account.id;
 
     let importId: string;
     const { data: existing, error: existingError } = await client
       .from("bank_statement_imports")
       .select("id,status,entries_count")
-      .eq("bank_account_id", data.bankAccountId)
+      .eq("bank_account_id", bankAccountId)
       .eq("file_sha256", data.fileHash.toLowerCase())
       .maybeSingle();
     if (existingError) throw new Error(existingError.message);
     if (existing?.status === "imported") {
       return {
+        bankAccountId, accountCreated: account.created,
         importId: existing.id,
         duplicateFile: true,
         entriesCount: existing.entries_count,
@@ -117,7 +170,7 @@ export const createBankStatementImport = createServerFn({ method: "POST" })
         .from("bank_statement_imports")
         .insert({
           company_id: data.companyId,
-          bank_account_id: data.bankAccountId,
+          bank_account_id: bankAccountId,
           file_name: data.fileName,
           file_sha256: data.fileHash.toLowerCase(),
           file_format: data.fileFormat,
@@ -134,12 +187,12 @@ export const createBankStatementImport = createServerFn({ method: "POST" })
         const { data: raced, error: raceError } = await client
           .from("bank_statement_imports")
           .select("id,status,entries_count")
-          .eq("bank_account_id", data.bankAccountId)
+          .eq("bank_account_id", bankAccountId)
           .eq("file_sha256", data.fileHash.toLowerCase())
           .single();
         if (raceError || !raced) throw new Error(raceError?.message ?? error.message);
         if (raced.status === "imported") {
-          return { importId: raced.id, duplicateFile: true, entriesCount: raced.entries_count };
+          return { bankAccountId, accountCreated: account.created, importId: raced.id, duplicateFile: true, entriesCount: raced.entries_count };
         }
         importId = raced.id;
       } else if (error || !created) {
@@ -154,7 +207,7 @@ export const createBankStatementImport = createServerFn({ method: "POST" })
       const entries = data.rows.map((item) => {
         const base = [
           data.companyId,
-          data.bankAccountId,
+          bankAccountId,
           item.postedAt,
           item.amountCents,
           normalize(item.description),
@@ -166,14 +219,14 @@ export const createBankStatementImport = createServerFn({ method: "POST" })
         return {
           import_id: importId,
           company_id: data.companyId,
-          bank_account_id: data.bankAccountId,
+          bank_account_id: bankAccountId,
           posted_at: item.postedAt,
           description: item.description.trim(),
           amount_cents: item.amountCents,
           external_id: item.externalId ?? null,
           reference: item.reference ?? null,
           balance_cents: item.balanceCents ?? null,
-          fingerprint: fingerprintFor(data.companyId, data.bankAccountId, item, occurrence),
+          fingerprint: fingerprintFor(data.companyId, bankAccountId, item, occurrence),
           raw_data: (item.rawData ?? {}) as Json,
           fee_type: item.feeType ?? null,
           fee_provider: item.feeProvider ?? null,
@@ -208,6 +261,7 @@ export const createBankStatementImport = createServerFn({ method: "POST" })
       if (finishError) throw new Error(finishError.message);
 
       return {
+        bankAccountId, accountCreated: account.created,
         importId,
         duplicateFile: false,
         entriesCount: count ?? data.rows.length,

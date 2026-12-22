@@ -1,6 +1,7 @@
 import * as XLSX from "xlsx";
 import * as pdfjs from "pdfjs-dist";
 import { parseKnownBankPdf, isAcquirerReport, nonOperatingMovement } from "./statement-pdf-layouts";
+import { extractHeaderIdentity, extractOfxIdentity, type StatementAccountIdentity } from "./statement-account-identity";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -30,6 +31,7 @@ export interface ParsedBankStatementRow {
 
 export interface ParsedBankStatement {
   format: BankStatementFormat;
+  accountIdentity: StatementAccountIdentity | null;
   rows: ParsedBankStatementRow[];
   periodStart: string | null;
   periodEnd: string | null;
@@ -304,8 +306,8 @@ export async function extractStatementPdfLines(file: File): Promise<string[]> {
   } finally { await loadingTask.destroy(); }
 }
 
-async function parsePdf(file: File): Promise<{ rows: ParsedBankStatementRow[]; warnings: string[]; opening?: number|null; closing?: number|null }> {
-  const lines = await extractStatementPdfLines(file);
+async function parsePdf(file: File, preparedLines?: string[]): Promise<{ rows: ParsedBankStatementRow[]; warnings: string[]; opening?: number|null; closing?: number|null; accountIdentity: StatementAccountIdentity|null }> {
+  const lines = preparedLines ?? await extractStatementPdfLines(file);
   if (isAcquirerReport(lines.slice(0,100).join("\n"))) throw new Error("Envie relatórios de adquirentes e Vloz na auditoria de adquirentes.");
   const layout = parseKnownBankPdf(lines);
   if (layout) {
@@ -313,7 +315,7 @@ async function parsePdf(file: File): Promise<{ rows: ParsedBankStatementRow[]; w
       const parsed = row(r.date,r.description,r.amount,{sourceLine:r.source,bank:layout.bank},null,r.reference,r.balance);
       return parsed ? [parsed] : [];
     });
-    return { rows, opening:layout.opening, closing:layout.closing, warnings:[layout.bank+" — layout específico identificado.",...layout.warnings] };
+    return { rows, opening:layout.opening, closing:layout.closing, accountIdentity:extractHeaderIdentity(lines, layout.bank), warnings:[layout.bank+" — layout específico identificado.",...layout.warnings] };
   }
   const rows: ParsedBankStatementRow[] = [];
   const amountPattern = /-?\(?\d{1,3}(?:\.\d{3})*,\d{2}\)?|-?\d+,\d{2}/g;
@@ -343,6 +345,7 @@ async function parsePdf(file: File): Promise<{ rows: ParsedBankStatementRow[]; w
   if (!rows.length) throw new Error("Não consegui identificar movimentações no PDF. Prefira OFX, CSV ou Excel quando disponíveis.");
   return {
     rows,
+    accountIdentity: extractHeaderIdentity(lines),
     warnings: ["Leitura de PDF é heurística: confira data, descrição e valor de cada linha antes de confirmar a importação."],
   };
 }
@@ -354,6 +357,7 @@ function buildResult(format: BankStatementFormat, rows: ParsedBankStatementRow[]
   const descending = rows.length>1 && rows[0].postedAt > rows[rows.length-1].postedAt;
   return {
     format,
+    accountIdentity: null,
     rows,
     periodStart: dates[0] ?? null,
     periodEnd: dates[dates.length - 1] ?? null,
@@ -365,14 +369,21 @@ function buildResult(format: BankStatementFormat, rows: ParsedBankStatementRow[]
   };
 }
 
-export async function parseBankStatementFile(file: File): Promise<ParsedBankStatement> {
+export async function parseBankStatementFile(file: File, preparedPdfLines?: string[]): Promise<ParsedBankStatement> {
   if (file.size > 15 * 1024 * 1024) throw new Error("O arquivo excede o limite de 15 MB.");
   const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
   if (extension === "ofx" || extension === "qfx") {
-    return buildResult("ofx", parseOfx(await file.text()));
+    const text=await file.text();
+    const identity=extractOfxIdentity(text);
+    const result=buildResult("ofx",parseOfx(text));
+    result.accountIdentity=identity;
+    return result;
   }
   if (extension === "csv" || extension === "txt") {
-    return buildResult("csv", parseCsv(await file.text()));
+    const text=await file.text();
+    const result=buildResult("csv",parseCsv(text));
+    result.accountIdentity=extractHeaderIdentity(text.split(/\r?\n/).slice(0,12));
+    return result;
   }
   if (extension === "xls" || extension === "xlsx") {
     const workbook = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true });
@@ -383,11 +394,14 @@ export async function parseBankStatementFile(file: File): Promise<ParsedBankStat
       raw: true,
       defval: "",
     });
-    return buildResult("xlsx", parseMatrix(matrix));
+    const result=buildResult("xlsx",parseMatrix(matrix));
+    result.accountIdentity=extractHeaderIdentity(matrix.slice(0,12).map(r=>r.map(String).join(" | ")));
+    return result;
   }
   if (extension === "pdf") {
-    const parsed = await parsePdf(file);
+    const parsed = await parsePdf(file,preparedPdfLines);
     const result = buildResult("pdf", parsed.rows, parsed.warnings);
+    result.accountIdentity=parsed.accountIdentity;
     if (parsed.opening !== undefined) result.openingBalanceCents = parsed.opening;
     if (parsed.closing !== undefined) result.closingBalanceCents = parsed.closing;
     return result;
