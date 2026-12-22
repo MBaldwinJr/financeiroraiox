@@ -4,6 +4,9 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { fetchAllRows } from "@/lib/supabase-paginate";
 import { findStatementMatchSuggestions } from "@/features/accounts/bank-reconciliation.domain";
+import { nonOperatingMovement } from "./statement-pdf-layouts";
+import { ownRemittanceEvidence, ownRemittanceMatcher, type Report } from "./acquirer-reconciliation.domain";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/integrations/supabase/types";
 
 const ImportRowSchema = z.object({
@@ -59,6 +62,17 @@ function fingerprintFor(
     row.reference ?? "",
   ].join("|");
   return createHash("sha256").update(base + "|occurrence:" + occurrence).digest("hex");
+}
+
+async function ownRemittanceReports(client:SupabaseClient<Database>,companyId:string,from:string,to:string) {
+  const rows=await fetchAllRows<{report:Json}>((start,end)=>client.from("acquirer_reconciliation_reports")
+    .select("report").eq("company_id",companyId).eq("kind","pagbank")
+    .gte("period",shiftDate(from,-370)).lte("period",to+"~").order("id",{ascending:true}).range(start,end));
+  return rows.map(r=>r.report as unknown as Report);
+}
+async function isOwnRepasse(client:SupabaseClient<Database>,companyId:string,entry:{posted_at:string;amount_cents:number;description:string}){
+  if(entry.amount_cents<=0||entry.description.replace(/\D/g,"").length<14)return false;
+  return ownRemittanceEvidence(await ownRemittanceReports(client,companyId,entry.posted_at,entry.posted_at),entry);
 }
 
 export const createBankStatementImport = createServerFn({ method: "POST" })
@@ -333,9 +347,11 @@ export const listBankStatementEntries = createServerFn({ method: "POST" })
     );
     const reserved = new Set(reservedRows.map((item) => item.matched_transaction_id).filter(Boolean) as string[]);
 
+    const isOwnRemittance=ownRemittanceMatcher(await ownRemittanceReports(client,data.companyId,firstDate,lastDate));
     return entries.map((entry) => ({
       ...entry,
-      suggestions: entry.reconciliation_status === "unmatched" && !entry.fee_type
+      assetTransfer:nonOperatingMovement(entry.description)||isOwnRemittance(entry),
+      suggestions: entry.reconciliation_status === "unmatched" && !entry.fee_type && !nonOperatingMovement(entry.description) && !isOwnRemittance(entry)
         ? findStatementMatchSuggestions(entry, transactions, reserved, 3)
         : [],
     }));
@@ -354,12 +370,13 @@ export const matchBankStatementEntry = createServerFn({ method: "POST" })
     const client = context.supabase;
     const { data: entry, error: entryError } = await client
       .from("bank_statement_entries")
-      .select("id,company_id,bank_account_id,amount_cents,reconciliation_status")
+      .select("id,company_id,bank_account_id,posted_at,amount_cents,description,reconciliation_status")
       .eq("id", data.entryId)
       .eq("company_id", data.companyId)
       .single();
     if (entryError || !entry) throw new Error("Movimentação do extrato não encontrada.");
     if (entry.reconciliation_status === "matched") throw new Error("Esta movimentação já está conciliada.");
+    if (nonOperatingMovement(entry.description) || await isOwnRepasse(client,data.companyId,entry)) throw new Error("Movimentação patrimonial: não vincule como receita/despesa.");
 
     const { data: transaction, error: txError } = await client
       .from("transactions")
@@ -488,6 +505,7 @@ export const matchBankStatementEntryWithFee = createServerFn({ method: "POST" })
     if (entryError || !entry) throw new Error("Movimentação do extrato não encontrada.");
     if (entry.reconciliation_status === "matched") throw new Error("Esta movimentação já está conciliada.");
     if (entry.amount_cents <= 0) throw new Error("Taxa retida só pode ser calculada sobre crédito líquido.");
+    if (nonOperatingMovement(entry.description) || await isOwnRepasse(client,data.companyId,entry) || /votoran|vloz|pagbank|pag seguro|pagseguro/.test(normalize(entry.description+" "+(entry.fee_provider??"")))) throw new Error("Use a auditoria de adquirentes: a diferença pode conter split ou repasse e não apenas taxa.");
     if (!entry.fee_provider && !/(cielo|pagbank|pag seguro|vero|rede|stone|getnet|safrapay|votoran)/.test(normalize(entry.description))) {
       throw new Error("Não identifiquei uma adquirente nesta movimentação. Use a conciliação normal ou revise o extrato.");
     }
@@ -634,6 +652,8 @@ export const createTransactionFromBankEntry = createServerFn({ method: "POST" })
       .eq("company_id", data.companyId)
       .single();
     if (entryError || !entry) throw new Error("Movimentação do extrato não encontrada.");
+    if (nonOperatingMovement(entry.description) || await isOwnRepasse(client,data.companyId,entry)) throw new Error("Movimentação patrimonial: não crie receita/despesa. Confira e trate como transferência/ativo.");
+    if (entry.amount_cents>0 && /cielo|pagbank|pag seguro|pagseguro|vero|banricompras|banricard|votoran/.test(normalize(entry.description))) throw new Error("Liquidação de adquirente: vincule à receita existente para evitar duplicidade.");
     if (entry.matched_transaction_id) return { transactionId: entry.matched_transaction_id, alreadyCreated: true };
 
     const kind = entry.amount_cents > 0 ? "revenue" : "expense";
@@ -734,3 +754,4 @@ export const ignoreBankStatementEntry = createServerFn({ method: "POST" })
     if (error) throw new Error(error.message);
     return { ignored: true };
   });
+

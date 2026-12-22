@@ -33,3 +33,17 @@
 ## Taxas
 
 A classificação inicial procura descrições de tarifas bancárias, PIX, TED/transferências, MDR/adquirentes, antecipação, IOF e juros. Em créditos líquidos identificados com adquirentes, o sistema também sugere conciliar a receita bruta com a diferença retida, registrando a diferença como despesa de MDR após confirmação. O relatório soma o que aparece no extrato. A taxa efetiva e a diferença contra a taxa esperada só são calculadas quando o usuário informa a base bruta e o percentual contratado; não são presumidos valores de contrato.
+
+## Adquirentes e saldo de fornecedor
+
+Em **Contas Bancárias → Adquirentes e Vloz**, envie os relatórios PDF em lote, confira o CNPJ/período e autorize o armazenamento privado. O sistema reconhece PagBank, PagBank Votoran, Cielo, Vero, Banricompras e os relatórios de vendas e saldo Vloz. Arquivos e linhas-fonte não são dados públicos; os relatórios normalizados ficam isolados por empresa. Extratos de banco em PDF têm adaptadores específicos de Banrisul, BB, Bradesco, Sicoob e Sicredi, com conferência de saldo inicial/final e avisos. PDFs digitalizados ou layouts desconhecidos precisam de conferência manual.
+
+- PagBank: separa bruto, taxas, liberação, split e repasse. O split Vloz é 40% do líquido liberado, não do valor bruto; não é taxa, despesa nem crédito livre de banco.
+- Cielo: evita dupla soma do consolidado e de estabelecimentos individuais sobrepostos. As taxas efetivas são estimativas ponderadas; o contrato deve ser informado para comparação, e ajustes/gravames não representam vendas.
+- Vloz: crédito restrito para abater compras do fornecedor. Confronta código de venda, taxa, líquido, split e repasse; saldo inicial + plano + cashback − abatimentos únicos = saldo calculado. Mantém NF/pedido, complemento e transições repetidas como evidências.
+- Créditos bancários: sugere correspondências exatas por data, valor e identificador do adquirente/CNPJ, sem reutilizar movimentos; coincidência de valores nunca confirma automaticamente a liquidação.
+- Fornecedores: sugere título por referência explícita de NF/pedido e nome do fornecedor. Abatimentos parciais e múltiplas NFs exigem confirmação separada no ERP. Não altera títulos, DRE, CMV nem cria receita/despesa por conta do split.
+- A aprovação de vínculos de transações bancárias permanece no conciliador bancário. As sugestões de adquirentes são analíticas; não gravam aprovação de liquidação nem contabilizam abatimentos.
+- Tarifas de PagBank/Votoran não podem ser inferidas pelo simples diferencial bruto-líquido no módulo bancário.
+
+Para adaptar a um novo layout, adicionar uma amostra sintética de teste e confirmar a soma contra o demonstrativo de origem antes de habilitar importação.

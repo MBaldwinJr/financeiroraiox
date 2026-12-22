@@ -57,8 +57,8 @@ export function findStatementMatchSuggestions(
 ): StatementMatchSuggestion[] {
   const expectedKind = entry.amount_cents > 0 ? "revenue" : "expense";
   const amount = Math.abs(entry.amount_cents);
-  const providerDetected = Boolean(entry.fee_provider) ||
-    /cielo|pagbank|pag seguro|vero|rede|stone|getnet|safrapay|votoran/.test(normalizeBankText(entry.description));
+  const providerDetected = !/votoran|vloz|pagbank|pag seguro|pagseguro/.test(normalizeBankText(entry.description+" "+(entry.fee_provider??""))) && (Boolean(entry.fee_provider) ||
+    /cielo|pagbank|pag seguro|vero|rede|stone|getnet|safrapay|votoran/.test(normalizeBankText(entry.description)));
 
   return transactions
     .filter((transaction) => {
@@ -115,3 +115,4 @@ export function feeRateBps(feeAmountCents: number, baseAmountCents: number): num
 export function expectedFeeCents(baseAmountCents: number, rateBps: number): number {
   return Math.round((baseAmountCents * rateBps) / 10_000);
 }
+

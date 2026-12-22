@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dialog";
 import { createBankAccount, listBankAccounts } from "@/features/catalog/catalog.functions";
 import { formatBRL, toCents } from "@/lib/money";
+import { AcquirerReconciliationPanel } from "./acquirer-reconciliation-panel";
 import { BankReconciliationPanel } from "@/features/accounts/bank-reconciliation-panel";
 
 export function BankAccountsPage() {
@@ -26,6 +27,7 @@ export function BankAccountsPage() {
   const create = useServerFn(createBankAccount);
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [acquirersOpen,setAcquirersOpen]=useState(false);
   const [name, setName] = useState("");
   const [balance, setBalance] = useState("0");
   const [reconciliationAccountId, setReconciliationAccountId] = useState<string | null>(null);
@@ -64,6 +66,7 @@ export function BankAccountsPage() {
             Cadastre caixa, bancos e carteiras digitais.
           </p>
         </div>
+        <Button variant="outline" onClick={()=>setAcquirersOpen(v=>!v)}><ArrowLeftRight className="mr-2 h-4 w-4"/> Adquirentes e Vloz</Button>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
             <Button>
@@ -121,7 +124,8 @@ export function BankAccountsPage() {
                 {formatBRL(a.initial_balance_cents)}
               </p>
               <p className="mt-2 text-xs uppercase text-muted-foreground">{a.type}</p>
-              {a.type !== "cash" && (
+              {/\bvloz\b/i.test(a.name) && <p className="text-xs text-amber-500">Crédito vinculado a fornecedor — não é caixa livre</p>}
+              {/\bvloz\b/i.test(a.name) ? <Button size="sm" variant="outline" className="mt-4 w-full" onClick={()=>setAcquirersOpen(true)}>Conciliar Saldo Vloz</Button> : a.type !== "cash" && (
                 <Button
                   size="sm"
                   variant={reconciliationAccountId === a.id ? "default" : "outline"}
@@ -139,6 +143,7 @@ export function BankAccountsPage() {
           <p className="text-sm text-muted-foreground">Nenhuma conta cadastrada.</p>
         )}
       </section>
+      {acquirersOpen && companyId && <AcquirerReconciliationPanel key={companyId} companyId={companyId} onClose={()=>setAcquirersOpen(false)}/>}
       {reconciliationAccountId && companyId && (
         <BankReconciliationPanel
           key={reconciliationAccountId}
@@ -153,3 +158,4 @@ export function BankAccountsPage() {
     </div>
   );
 }
+
