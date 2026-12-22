@@ -10,7 +10,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { supabase } from "@/integrations/supabase/client";
-import { lovable } from "@/integrations/lovable";
 import { toast } from "sonner";
 import { PENDING_INVITE_STORAGE_KEY } from "@/features/company-members/invitation-token";
 
@@ -41,9 +40,20 @@ function AuthPage() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    const hash = new URLSearchParams(window.location.hash.slice(1));
+    if (query.has("error") || hash.has("error") || query.has("error_code") || hash.has("error_code")) {
+      toast.error("A autenticação não foi concluída. Tente novamente ou entre com e-mail e senha.");
+      // Do not retain provider errors in the address bar.
+      window.history.replaceState(window.history.state, "", "/auth");
+    }
+    let active = true;
     supabase.auth.getUser().then(({ data }) => {
-      if (data.user) goAfterAuth(navigate);
+      if (active && data.user) goAfterAuth(navigate);
+    }).catch(() => {
+      if (active) toast.error("Não foi possível verificar a sessão. Tente entrar novamente.");
     });
+    return () => { active = false; };
   }, [navigate]);
 
   return (
@@ -105,16 +115,23 @@ function AuthPage() {
             disabled={loading}
             onClick={async () => {
               setLoading(true);
-              const r = await lovable.auth.signInWithOAuth("google", {
-                redirect_uri: `${window.location.origin}/auth`,
-              });
-              if (r.error) {
-                toast.error("Falha ao entrar com Google");
+              try {
+                // Use the same Supabase project that validates application sessions.
+                // Lovable's /~oauth/initiate proxy does not exist on Vercel.
+                const { data, error } = await supabase.auth.signInWithOAuth({
+                  provider: "google",
+                  options: { redirectTo: `${window.location.origin}/auth` },
+                });
+                if (error || !data.url) {
+                  toast.error("Não foi possível iniciar o login com Google. Tente novamente ou entre com e-mail e senha.");
+                  setLoading(false);
+                }
+                // Supabase redirects the browser to Google. /auth validates the
+                // returned session, then goAfterAuth preserves any pending invite.
+              } catch {
+                toast.error("Não foi possível conectar ao serviço de autenticação. Tente novamente.");
                 setLoading(false);
-                return;
               }
-              if (r.redirected) return;
-              goAfterAuth(navigate);
             }}
           >
             <svg className="mr-2 h-4 w-4" viewBox="0 0 24 24">
@@ -241,3 +258,4 @@ function CredentialsForm({
     </form>
   );
 }
+
