@@ -376,9 +376,59 @@ export function auditPagbank(report: Report) {
 }
 
 export function auditVloz(report: Report) {
-  const rows = report.credits;
+  // The Vloz statement is normally reverse chronological. Preserve the source
+  // ordering within each day (timestamps are absent); exclude only explicitly
+  // repeated balance transitions, never silently repair a gap.
+  const sourceRows = report.credits.filter((r) => !r.repeated);
+  const ascending =
+    sourceRows.length > 1 && sourceRows[0].date < sourceRows.at(-1)!.date;
+  const rows = ascending ? [...sourceRows].reverse() : sourceRows;
   const opening = rows.at(-1)?.opening ?? 0,
     closing = rows[0]?.closing ?? 0;
+  const gaps: {
+    previousDate: string;
+    nextDate: string;
+    previousClosing: number;
+    nextOpening: number;
+    difference: number;
+  }[] = [];
+  const inconsistentRows: {
+    date: string;
+    opening: number;
+    closing: number;
+    amount: number;
+    kind: Credit["kind"];
+    difference: number;
+  }[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const next = rows[i];
+    const previous = rows[i + 1];
+    if (previous && next.opening !== previous.closing) {
+      gaps.push({
+        previousDate: previous.date,
+        nextDate: next.date,
+        previousClosing: previous.closing,
+        nextOpening: next.opening,
+        difference: next.opening - previous.closing,
+      });
+    }
+    const expectedClosing =
+      next.opening + (next.kind === "use" ? -next.amount : next.amount);
+    if (next.closing !== expectedClosing)
+      inconsistentRows.push({
+        date: next.date,
+        opening: next.opening,
+        closing: next.closing,
+        amount: next.amount,
+        kind: next.kind,
+        difference: next.closing - expectedClosing,
+      });
+  }
+  const gapDifference = gaps.reduce((s, row) => s + row.difference, 0);
+  const rowDifference = inconsistentRows.reduce(
+    (s, row) => s + row.difference,
+    0,
+  );
   const total = (kind: Credit["kind"]) =>
     rows
       .filter((x) => x.kind === kind && !x.repeated)
@@ -395,7 +445,12 @@ export function auditVloz(report: Report) {
     used,
     calculated,
     difference: closing - calculated,
-    repeated: rows.filter((x) => x.repeated).length,
+    repeated: report.credits.filter((x) => x.repeated).length,
+    gaps,
+    inconsistentRows,
+    gapDifference,
+    rowDifference,
+    unexplainedDifference: closing - calculated - gapDifference - rowDifference,
   };
 }
 
