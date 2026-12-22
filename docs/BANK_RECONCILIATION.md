@@ -47,3 +47,9 @@ Em **Contas Bancárias → Adquirentes e Vloz**, envie os relatórios PDF em lot
 - Tarifas de PagBank/Votoran não podem ser inferidas pelo simples diferencial bruto-líquido no módulo bancário.
 
 Para adaptar a um novo layout, adicionar uma amostra sintética de teste e confirmar a soma contra o demonstrativo de origem antes de habilitar importação.
+
+## Importação inteligente de contas bancárias
+
+**Contas Bancárias → Importar extratos e conciliar** aceita arquivos em lote. O PDF reconhecido informa instituição, agência e número de conta no cabeçalho; OFX/QFX usa BANKACCTFROM. CSV/XLSX sem metadados de conta precisam de seleção explícita de uma conta existente ou da identificação completa. O sistema nunca infere a identidade só pelo nome do arquivo, banco ou descrição de um PIX.
+
+Após revisar titulares e confirmar a empresa ativa, o servidor localiza ou cadastra automaticamente a conta por uma identidade normalizada e um hash isolado por empresa, com índice único para uploads simultâneos. O saldo inicial informado no primeiro extrato é preservado; extratos adicionais não o sobrescrevem. Um saldo ausente é sinalizado, não apresentado como saldo conhecido. Arquivos idênticos são únicos por empresa. Importações anteriores continuam disponíveis. A conta de Saldo Vloz é apresentada como crédito de fornecedor; os PDFs de adquirentes são encaminhados ao módulo correspondente, sem criar contas-correntes ou lançar receitas/despesas.
