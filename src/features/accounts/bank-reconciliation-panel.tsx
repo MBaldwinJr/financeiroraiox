@@ -38,6 +38,7 @@ import {
   type ParsedBankStatement,
 } from "@/features/accounts/bank-statement-parser";
 import { nonOperatingMovement } from "./statement-pdf-layouts";
+import { STATEMENT_MONTH_PATTERN, statementPeriodLabel } from "./statement-history";
 import { expectedFeeCents, feeRateBps } from "@/features/accounts/bank-reconciliation.domain";
 import { formatBRL, toCents } from "@/lib/money";
 
@@ -106,6 +107,8 @@ export function BankReconciliationPanel({ companyId, account, onClose, initialIm
   const [parsing, setParsing] = useState(false);
   const [confirmed,setConfirmed]=useState(false);
   const [selectedImportId, setSelectedImportId] = useState<string | null>(initialImportId??null);
+  const [historyMonth, setHistoryMonth] = useState("");
+  const [includedImportId, setIncludedImportId] = useState(initialImportId);
   const [filter, setFilter] = useState("unmatched");
   const [categoryByEntry, setCategoryByEntry] = useState<Record<string, string>>({});
   const [baseByEntry, setBaseByEntry] = useState<Record<string, string>>({});
@@ -124,8 +127,8 @@ export function BankReconciliationPanel({ companyId, account, onClose, initialIm
   const ignoreFn = useServerFn(ignoreBankStatementEntry);
 
   const importsQ = useQuery({
-    queryKey: ["bank-statement-imports", companyId, account.id],
-    queryFn: () => importsFn({ data: { companyId, bankAccountId: account.id, limit: 30 } }),
+    queryKey: ["bank-statement-imports", companyId, account.id, historyMonth, includedImportId],
+    queryFn: () => importsFn({ data: { companyId, bankAccountId: account.id, limit: historyMonth ? 50 : 30, month: historyMonth || undefined, includeImportId: includedImportId } }),
   });
   const categoriesQ = useQuery({
     queryKey: ["categories", companyId],
@@ -181,6 +184,8 @@ export function BankReconciliationPanel({ companyId, account, onClose, initialIm
     },
     onSuccess: (result) => {
       setSelectedImportId(result.importId);
+      setIncludedImportId(result.importId);
+      setHistoryMonth("");
       setParsed(null);
       setSelectedFile(null);
       setFileHash(null);
@@ -391,24 +396,41 @@ export function BankReconciliationPanel({ companyId, account, onClose, initialIm
 
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="text-sm font-medium">Extratos importados</label>
+            <label className="text-sm font-medium">Histórico de extratos</label>
             <Button size="sm" variant="outline" onClick={() => invalidate()} disabled={importsQ.isFetching}>
               <RefreshCw className={"mr-2 h-3.5 w-3.5 " + (importsQ.isFetching ? "animate-spin" : "")} /> Atualizar
             </Button>
           </div>
-          {importsQ.data?.length ? (
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="text-xs text-muted-foreground">
+              Buscar mês/ano
+              <Input type="month" className="mt-1 w-auto min-w-40" aria-label="Buscar extratos por mês e ano" value={historyMonth}
+                onChange={(e) => {
+                  const month=e.target.value;
+                  if (month && !STATEMENT_MONTH_PATTERN.test(month)) return;
+                  setSelectedImportId(null); setIncludedImportId(undefined); setHistoryMonth(month);
+                }}/>
+            </label>
+            {historyMonth && <Button size="sm" variant="ghost" onClick={() => {setSelectedImportId(null);setIncludedImportId(undefined);setHistoryMonth("");}}>Mais recentes</Button>}
+            <p className="text-xs text-muted-foreground pb-2">{historyMonth ? "Extratos que abrangem o mês selecionado" : "Últimos 30 extratos, por período"}</p>
+          </div>
+          {importsQ.isError ? (
+            <p className="text-sm text-destructive">Não foi possível consultar o histórico. Tente atualizar.</p>
+          ) : importsQ.isLoading ? (
+            <p className="text-xs text-muted-foreground">Carregando histórico…</p>
+          ) : importsQ.data?.length ? (
             <Select value={selectedImportId ?? ""} onValueChange={setSelectedImportId}>
               <SelectTrigger><SelectValue placeholder="Selecione um extrato" /></SelectTrigger>
               <SelectContent>
                 {importsQ.data.map((item) => (
                   <SelectItem key={item.id} value={item.id}>
-                    {item.file_name} · {item.entries_count} mov. · {item.duplicate_count} duplicadas · {item.status}
+                    {statementPeriodLabel(item.period_start, item.period_end)} · {item.file_name} · {item.entries_count} mov. · {item.status === "imported" ? "Importado" : item.status === "failed" ? "Falhou" : "Processando"}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
           ) : (
-            <p className="text-xs text-muted-foreground">Nenhum extrato importado para esta conta.</p>
+            <p className="text-xs text-muted-foreground">{historyMonth ? "Nenhum extrato encontrado para esse mês." : "Nenhum extrato importado para esta conta."}</p>
           )}
         </div>
 

@@ -57,3 +57,7 @@ Após revisar titulares e confirmar a empresa ativa, o servidor localiza ou cada
 ## Diagnóstico da continuidade de saldo Vloz
 
 O relatório de saldo cruza cada saldo final com o saldo inicial da movimentação seguinte, mantendo a sequência do demonstrativo e desconsiderando transições já marcadas como repetidas. A aba de split discrimina quebras entre movimentos, diferenças aritméticas internas de linhas e diferença não localizada, com exportação de evidências em CSV. Divergências são sinalizadas para conferência com o fornecedor; jamais são compensadas por lançamentos automáticos. A aba de liquidações lista as contas e movimentações efetivamente carregadas para o período, e distingue falha de consulta de ausência de correspondência.
+
+## Organização mensal e tela principal
+
+O cartão de importação exibe somente arquivos pendentes em uma área de rolagem interna. Após o sucesso, libera as linhas e o conteúdo do PDF do estado da prévia, mantendo apenas um resumo leve do lote atual, fechado por padrão. O resumo pode ser expandido ou dispensado sem excluir evidências salvas; erros permanecem disponíveis para nova tentativa. Uma nova seleção sem pendências inicia outro lote. O histórico de cada conta permite consultar o mês/ano no servidor (extratos que abrangem o mês); a área de adquirentes e Vloz permite buscar pelo mês inicial do relatório. A abertura pelo recibo seleciona a importação ou o período correspondente, inclusive para duplicatas antigas.

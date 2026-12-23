@@ -9,6 +9,7 @@ import {
   type SupplierTitle,
 } from "./acquirer-reconciliation.domain";
 import type { BankLayout } from "./statement-pdf-layouts";
+import { STATEMENT_MONTH_PATTERN } from "./statement-history";
 
 const Company = z.object({ companyId: z.string().uuid() });
 const Source = Company.extend({
@@ -56,13 +57,23 @@ export const saveAcquirerReport = createServerFn({ method: "POST" })
 
 export const listAcquirerReports = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((value: unknown) => Company.parse(value))
+  .inputValidator((value: unknown) =>
+    Company.extend({
+      month: z.string().regex(STATEMENT_MONTH_PATTERN).optional(),
+    }).parse(value),
+  )
   .handler(async ({ context, data }) => {
-    const { data: rows, error } = await context.supabase
+    let query = context.supabase
       .from("acquirer_reconciliation_reports")
       .select("id,file_name,kind,scope,period,created_at")
-      .eq("company_id", data.companyId)
+      .eq("company_id", data.companyId);
+    // Canonical report periods start with YYYY-MM-DD; the filter is explicitly
+    // the starting month, not the date the report was uploaded.
+    if (data.month) query = query.like("period", data.month + "-%");
+    const { data: rows, error } = await query
+      .order("period", { ascending: false })
       .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
       .limit(100);
     if (error) throw new Error(error.message);
     return rows ?? [];

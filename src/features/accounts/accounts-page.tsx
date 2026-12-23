@@ -29,15 +29,16 @@ export function BankAccountsPage() {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [acquirersOpen,setAcquirersOpen]=useState(false);
+  const [selectedAcquirerPeriod,setSelectedAcquirerPeriod]=useState<string|undefined>();
   const [name, setName] = useState("");
   const [balance, setBalance] = useState("0");
   const [reconciliationAccountId, setReconciliationAccountId] = useState<string | null>(null);
   const [selectedImportId,setSelectedImportId]=useState<string|undefined>();
   const reconciliationRef=useRef<HTMLDivElement>(null);
-  useEffect(()=>{setReconciliationAccountId(null);setSelectedImportId(undefined);setAcquirersOpen(false);},[companyId]);
-  useEffect(()=>{if(reconciliationAccountId||acquirersOpen)reconciliationRef.current?.scrollIntoView({behavior:"smooth",block:"start"});},[reconciliationAccountId,acquirersOpen,selectedImportId]);
+  useEffect(()=>{setReconciliationAccountId(null);setSelectedImportId(undefined);setAcquirersOpen(false);setSelectedAcquirerPeriod(undefined);},[companyId]);
+  useEffect(()=>{if(reconciliationAccountId||acquirersOpen)reconciliationRef.current?.scrollIntoView({behavior:"smooth",block:"start"});},[reconciliationAccountId,acquirersOpen,selectedImportId,selectedAcquirerPeriod]);
   const openBank=(id:string,importId?:string)=>{setAcquirersOpen(false);setSelectedImportId(importId);setReconciliationAccountId(id);};
-  const openAcquirers=()=>{setReconciliationAccountId(null);setSelectedImportId(undefined);setAcquirersOpen(true);};
+  const openAcquirers=(period?:string)=>{setReconciliationAccountId(null);setSelectedImportId(undefined);setSelectedAcquirerPeriod(period);setAcquirersOpen(true);};
 
   const accounts = useQuery({
     queryKey: ["bank-accounts", companyId],
@@ -140,7 +141,7 @@ export function BankAccountsPage() {
               {a.statement_holder&&<p className="mt-1 text-xs text-muted-foreground">{a.statement_holder}</p>}
               {a.statement_bank&&<p className="mt-1 text-xs text-muted-foreground">Ag. {a.statement_branch} · Conta …{a.statement_last4}</p>}
               {/\bvloz\b/i.test(a.name) && <p className="text-xs text-amber-500">Crédito vinculado a fornecedor — não é caixa livre</p>}
-              {/\bvloz\b/i.test(a.name) ? <Button size="sm" variant="outline" className="mt-4 w-full" onClick={openAcquirers}>Conciliar Saldo Vloz</Button> : a.type !== "cash" && (
+              {/\bvloz\b/i.test(a.name) ? <Button size="sm" variant="outline" className="mt-4 w-full" onClick={()=>openAcquirers()}>Conciliar Saldo Vloz</Button> : a.type !== "cash" && (
                 <Button
                   size="sm"
                   variant={reconciliationAccountId === a.id ? "default" : "outline"}
@@ -159,7 +160,7 @@ export function BankAccountsPage() {
         )}
       </section>
       <div ref={reconciliationRef} className="scroll-mt-4" />
-      {acquirersOpen && companyId && <AcquirerReconciliationPanel key={companyId} companyId={companyId} onClose={()=>setAcquirersOpen(false)}/>}
+      {acquirersOpen && companyId && <AcquirerReconciliationPanel key={companyId+":"+(selectedAcquirerPeriod??"latest")} companyId={companyId} initialPeriod={selectedAcquirerPeriod} onClose={()=>setAcquirersOpen(false)}/>}
       {reconciliationAccountId && companyId && (
         <BankReconciliationPanel
           key={reconciliationAccountId+":"+(selectedImportId??"latest")}

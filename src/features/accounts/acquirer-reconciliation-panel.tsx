@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatBRL } from "@/lib/money";
+import { STATEMENT_MONTH_PATTERN } from "./statement-history";
 import { extractStatementPdfLines, sha256File } from "./bank-statement-parser";
 import {
   parseAcquirerReport,
@@ -73,9 +74,11 @@ function exportRows(
 export function AcquirerReconciliationPanel({
   companyId,
   onClose,
+  initialPeriod,
 }: {
   companyId: string;
   onClose: () => void;
+  initialPeriod?: string;
 }) {
   const qc = useQueryClient();
   const save = useServerFn(saveAcquirerReport),
@@ -86,13 +89,17 @@ export function AcquirerReconciliationPanel({
   const [pending, setPending] = useState<Pending[]>([]);
   const [running, setRunning] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
-  const [period, setPeriod] = useState("");
+  const [period, setPeriod] = useState(initialPeriod ?? "");
+  const [historyMonth, setHistoryMonth] = useState(
+    initialPeriod?.slice(0, 7) ?? "",
+  );
   const [scope, setScope] = useState("");
   const [rates, setRates] = useState<Record<string, string>>({});
   const [onlyPending, setOnlyPending] = useState(true);
   const listQ = useQuery({
-    queryKey: ["acquirer-reports", companyId],
-    queryFn: () => list({ data: { companyId } }),
+    queryKey: ["acquirer-reports", companyId, historyMonth],
+    queryFn: () =>
+      list({ data: { companyId, month: historyMonth || undefined } }),
   });
   const periods = [...new Set((listQ.data ?? []).map((r) => r.period))]
     .sort()
@@ -336,6 +343,56 @@ export function AcquirerReconciliationPanel({
                 "",
             )}{" "}
             Confira a instalação da migration e as permissões.
+          </p>
+        )}
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="text-xs text-muted-foreground">
+            Buscar pelo mês inicial do relatório
+            <Input
+              type="month"
+              className="mt-1 w-auto min-w-40"
+              aria-label="Buscar relatórios por mês e ano"
+              value={historyMonth}
+              onChange={(e) => {
+                const month = e.target.value;
+                if (month && !STATEMENT_MONTH_PATTERN.test(month)) return;
+                setHistoryMonth(month);
+                setPeriod("");
+                setScope("");
+                setRates({});
+              }}
+            />
+          </label>
+          {historyMonth && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setHistoryMonth("");
+                setPeriod("");
+                setScope("");
+                setRates({});
+              }}
+            >
+              Mais recentes
+            </Button>
+          )}
+          <p className="pb-2 text-xs text-muted-foreground">
+            {historyMonth
+              ? "Relatórios do mês selecionado"
+              : "Relatórios dos períodos mais recentes"}
+          </p>
+        </div>
+        {listQ.isLoading && (
+          <p className="text-xs text-muted-foreground">
+            Consultando histórico…
+          </p>
+        )}
+        {listQ.isSuccess && !periods.length && (
+          <p className="text-xs text-muted-foreground">
+            {historyMonth
+              ? "Nenhum relatório encontrado para esse mês."
+              : "Nenhum relatório importado."}
           </p>
         )}
         {periods.length > 0 && (
