@@ -14,6 +14,12 @@ export type Database = {
   }
   public: {
     Tables: {
+      vloz_supplier_evidence: {
+        Row: { id:string; company_id:string; report_id:string; credit_index:number; source_key:string; title_id:string; applied_cents:number; source_cents:number; source_date:string; reference:string; created_by:string; created_at:string; revoked_at:string|null; revoked_by:string|null }
+        Insert: { id?:string; company_id:string; report_id:string; credit_index:number; source_key:string; title_id:string; applied_cents:number; source_cents:number; source_date:string; reference:string; created_by:string; created_at?:string; revoked_at?:string|null; revoked_by?:string|null }
+        Update: { revoked_at?:string|null; revoked_by?:string|null }
+        Relationships: []
+      }
       acquirer_bank_links: {
         Row: { id:string; company_id:string; bank_entry_id:string; period:string; scope:string; source_key:string; provider:string; source_date:string; expected_cents:number; created_by:string; created_at:string; revoked_at:string|null; revoked_by:string|null }
         Insert: { id?:string; company_id:string; bank_entry_id:string; period:string; scope:string; source_key:string; provider:string; source_date:string; expected_cents:number; created_by:string; created_at?:string; revoked_at?:string|null; revoked_by?:string|null }

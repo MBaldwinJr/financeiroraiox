@@ -17,7 +17,6 @@ import {
   reconcileBankDeposits,
   summarizeAcquirerFees,
   cieloSettlementBreakdown,
-  suggestSupplierTitles,
   type Report,
 } from "./acquirer-reconciliation.domain";
 import {
@@ -25,9 +24,9 @@ import {
   listAcquirerReports,
   loadAcquirerReports,
   loadBankEvidence,
-  loadSupplierTitles,
 } from "./acquirer-reconciliation.functions";
 
+import {VlozSupplierAudit} from "./vloz-supplier-audit";
 import {AcquirerBankAudit} from "./acquirer-bank-audit";
 
 const names: Record<string, string> = {
@@ -88,8 +87,7 @@ export function AcquirerReconciliationPanel({
   const save = useServerFn(saveAcquirerReport),
     list = useServerFn(listAcquirerReports),
     load = useServerFn(loadAcquirerReports),
-    loadBanks = useServerFn(loadBankEvidence),
-    loadTitles = useServerFn(loadSupplierTitles);
+    loadBanks = useServerFn(loadBankEvidence);
   const [pending, setPending] = useState<Pending[]>([]);
   const [running, setRunning] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
@@ -136,19 +134,6 @@ export function AcquirerReconciliationPanel({
   const bankMatches = useMemo(
     () => reconcileBankDeposits(reports, bankQ.data ?? []),
     [reports, bankQ.data],
-  );
-  const titleQ = useQuery({
-    queryKey: ["acquirer-supplier-titles", companyId, start, end],
-    queryFn: () => loadTitles({ data: { companyId, start, end } }),
-    enabled: !!start && !!end && reports.some((r) => r.kind === "vloz-balance"),
-  });
-  const supplierMatches = useMemo(
-    () =>
-      suggestSupplierTitles(
-        reports.flatMap((r) => r.credits),
-        titleQ.data ?? [],
-      ),
-    [reports, titleQ.data],
   );
   const fees = useMemo(()=>summarizeAcquirerFees(audit),[audit]);
   const cielo = useMemo(()=>cieloSettlementBreakdown(audit),[audit]);
@@ -790,61 +775,7 @@ export function AcquirerReconciliationPanel({
                   onExport={rows=>exportRows(rows,"liquidacoes-adquirentes.csv")}/>
               </TabsContent>
               <TabsContent value="supplier" className="space-y-3">
-                {titleQ.isError && (
-                  <p className="text-sm text-destructive">
-                    Não foi possível consultar os títulos. Confira manualmente.
-                  </p>
-                )}
-                {titleQ.isLoading && <p>Carregando títulos…</p>}
-                <p className="text-xs text-muted-foreground">
-                  Abatimentos Votorantim por pedido e NF; ausência de débito
-                  bancário não significa ausência de pagamento. Vincule os
-                  títulos antes de dar baixa. Nenhum CMV é gerado por este
-                  relatório.
-                </p>
-                <div className="grid gap-2 sm:grid-cols-3">
-                  <Metric label="Abatimentos únicos" value={String(supplierMatches.filter(c=>c.amount>0&&!c.repeated).length)}/>
-                  <Metric label="Crédito aplicado a compras" value={money(supplierMatches.filter(c=>c.amount>0&&!c.repeated).reduce((n,c)=>n+c.amount,0))}/>
-                  <Metric label="Títulos com documento candidato" value={String(supplierMatches.filter(c=>c.amount>0&&!c.repeated&&c.candidates.length===1).length)}/>
-                </div>
-                <p className="text-xs text-muted-foreground">Os abatimentos repetidos e linhas sem utilização não somam novamente. Se a NF/pedido não estiver no ERP, confira manualmente o documento e o pagamento; não crie uma saída fictícia no banco.</p>
-                <div className="max-h-80 overflow-auto">
-                  <table className="w-full text-sm">
-                    <thead className="sticky top-0 bg-background">
-                      <tr>
-                        <th>Data</th>
-                        <th>Pedido</th>
-                        <th>NF</th>
-                        <th>Vloz utilizado</th>
-                        <th>Complemento informado</th>
-                        <th>Conferência / título candidato</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {supplierMatches.map((c, i) => (
-                        <tr key={i} className="border-t">
-                          <td className="p-2">{c.date}</td>
-                          <td>{c.order}</td>
-                          <td>{c.invoice}</td>
-                          <td>{money(c.amount)}</td>
-                          <td>{money(c.complement ?? null)}</td>
-                          <td>
-                            {c.review}
-                            {c.candidates.map((t) => (
-                              <p
-                                className="text-xs text-muted-foreground"
-                                key={t.id}
-                              >
-                                {t.description} · {money(t.amount)} ·{" "}
-                                {t.status === "paid" ? "Pago" : "Pendente"}
-                              </p>
-                            ))}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <VlozSupplierAudit companyId={companyId} period={activePeriod} scope={activeScope} />
                 <Button
                   variant="outline"
                   size="sm"
