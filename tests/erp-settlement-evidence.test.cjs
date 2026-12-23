@@ -49,3 +49,11 @@ test("historical context and report comparison do not mutate financial data",()=
  const panel=fs.readFileSync("src/features/accounts/erp-settlement-evidence-panel.tsx","utf8");
  assert.doesNotMatch(panel,/useServerFn|\.rpc\(|fetch\(|confirmBankBatch/);
 });
+test("optimized previews retain one-to-one matching and fingerprint identity without row mutations",()=>{
+ const bank=fs.readFileSync("supabase/migrations/20261223130200_bank_batch_preview_performance.sql","utf8");
+ const erp=fs.readFileSync("supabase/migrations/20261223130100_erp_batch_context_performance.sql","utf8");
+ assert.match(bank,/linked as materialized/);assert.match(bank,/matched_transaction_id/);assert.match(bank,/fee_transaction_id/);
+ assert.match(bank,/payment_date=e.posted_at and t.amount_cents=-e.amount_cents/);assert.match(bank,/entry_choices=1 and transaction_choices=1/);
+ assert.match(erp,/hashes as materialized/);assert.match(erp,/t.fingerprint=r.fingerprint/);assert.match(erp,/occurrence=1/);
+ for(const sql of [bank,erp]){assert.match(sql,/stable security invoker/);assert.match(sql,/is_member/);assert.doesNotMatch(sql,/insert into|update public\.|delete from|security definer/i);}
+});
