@@ -17,7 +17,7 @@ const date=(v:string|null)=>v?v.split("-").reverse().join("/"):"—";
 export function AcquirerBankAudit({companyId,period,scope,matches,banks,loading,error,onExport}:Props){
   const qc=useQueryClient(), list=useServerFn(listAcquirerBankLinks), confirm=useServerFn(confirmAcquirerBankLinks), revoke=useServerFn(revokeAcquirerBankLink);
   const links=useQuery({queryKey:["acquirer-bank-links",companyId,period,scope],queryFn:()=>list({data:{companyId,period,scope}}),enabled:!!period&&!!scope});
-  const [filter,setFilter]=useState<"ready"|"review"|"pending"|"confirmed"|"all">("ready");
+  const [filter,setFilter]=useState<"ready"|"review"|"pending"|"destination"|"confirmed"|"all">("ready");
   const [page,setPage]=useState(0);
   const [selected,setSelected]=useState<Set<string>>(new Set());
   const [checked,setChecked]=useState(false);
@@ -28,11 +28,12 @@ export function AcquirerBankAudit({companyId,period,scope,matches,banks,loading,
   const confirmedRows=[...active.values()];
   const changedLinks=confirmedRows.filter(l=>!matches.some(m=>m.key===l.source_key&&m.expected===l.expected_cents&&m.bankEntryId===l.bank_entry_id));
   const classified=matches.filter(m=>!active.has(m.key));
-  const ready=classified.filter(m=>m.status==="sugestão exata"&&m.channel!=="pix"&&m.bankEntryId&&!used.has(m.bankEntryId));
+  const ready=classified.filter(m=>m.status==="sugestão exata"&&m.channel!=="pix"&&m.channel!=="wallet-release"&&m.bankEntryId&&!used.has(m.bankEntryId));
   const review=classified.filter(m=>m.status==="revisão individual"||m.status==="sugestão exata"&&m.channel==="pix");
-  const pending=classified.filter(m=>!ready.includes(m)&&!review.includes(m)&&m.expected>0);
+  const destination=classified.filter(m=>m.channel==="wallet-release");
+  const pending=classified.filter(m=>!ready.includes(m)&&!review.includes(m)&&!destination.includes(m)&&m.expected>0);
   const readyIds=new Set(ready.map(m=>m.key));
-  const rows=(filter==="ready"?ready:filter==="review"?review:filter==="pending"?pending:filter==="confirmed"?[]:matches);
+  const rows=(filter==="ready"?ready:filter==="review"?review:filter==="pending"?pending:filter==="destination"?destination:filter==="confirmed"?[]:matches);
   const total=filter==="confirmed"?confirmedRows.length:rows.length;
   const pages=Math.max(1,Math.ceil(total/PAGE));
   const approved=ready.filter(m=>selected.has(m.key));
@@ -42,7 +43,7 @@ export function AcquirerBankAudit({companyId,period,scope,matches,banks,loading,
   const undo=useMutation({mutationFn:(linkId:string)=>revoke({data:{companyId,linkId,confirmed:true}}),onSuccess:async()=>{toast.success("Vínculo revogado; histórico preservado.");setRevoking(null);await invalidate();},onError:e=>toast.error(e.message)});
   const busy=loading||links.isFetching||mutation.isPending||undo.isPending;
   const disabled=busy||error||links.isError||!links.isSuccess;
-  const tabs=[["ready","Confirmáveis",ready.length],["review","Revisão individual",review.length],["pending","Pendências",pending.length],["confirmed","Confirmados",active.size],["all","Todos",matches.length]] as const;
+  const tabs=[["ready","Confirmáveis",ready.length],["review","Revisão individual",review.length],["pending","Pendências",pending.length],["destination","Saldo liberado",destination.length],["confirmed","Confirmados",active.size],["all","Todos",matches.length]] as const;
   const visible=rows.slice(page*PAGE,(page+1)*PAGE);
   const totalValue=(r:Match[])=>r.reduce((n,m)=>n+m.expected,0);
   return <section className="space-y-3">
@@ -50,14 +51,16 @@ export function AcquirerBankAudit({companyId,period,scope,matches,banks,loading,
     {(loading||links.isLoading)&&<p className="text-xs">Carregando evidências…</p>}
     {(error||links.isError)&&<p role="alert" className="text-sm text-destructive">Não foi possível carregar todas as evidências. Confirmação indisponível; atualize a análise.</p>}
     {changedLinks.length>0&&<p role="alert" className="text-sm text-amber-500">{changedLinks.length} vínculo(s) confirmado(s) não coincidem mais com a análise atual; confira o histórico e revogue somente após revisar.</p>}
-    <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-      {[["Sugestões identificadas",ready.length+" · "+money(totalValue(ready))],["Revisão individual",review.length+" · "+money(totalValue(review))],["Créditos confirmados",active.size+" · "+money(confirmedRows.reduce((n,m)=>n+m.expected_cents,0))],["Pendências / conflitos",String(pending.length)]].map(([label,value])=><div className="rounded-lg border p-3" key={label}><p className="text-xs text-muted-foreground">{label}</p><p className="font-semibold mt-1">{value}</p></div>)}
+    <div className="grid grid-cols-2 gap-2 lg:grid-cols-5">
+      {[["Sugestões identificadas",ready.length+" · "+money(totalValue(ready))],["Revisão individual",review.length+" · "+money(totalValue(review))],["Créditos confirmados",active.size+" · "+money(confirmedRows.reduce((n,m)=>n+m.expected_cents,0))],["Pendências / conflitos",String(pending.length)],["Saldo liberado · destino a comprovar",money(totalValue(destination))]].map(([label,value])=><div className="rounded-lg border p-3" key={label}><p className="text-xs text-muted-foreground">{label}</p><p className="font-semibold mt-1">{value}</p></div>)}
     </div>
     <p className="text-xs text-muted-foreground">{banks.length} contas com extrato importado. Para repasses identificados, busca de até três dias corridos após a data do relatório; PIX e repasses próprios exigem a mesma data. A ausência de correspondência não significa falta de pagamento.</p>
     <div className="flex flex-wrap gap-2">{tabs.map(([key,label,count])=><Button size="sm" variant={filter===key?"default":"outline"} key={key} onClick={()=>{setFilter(key);setPage(0);}}>{label} ({count})</Button>)}<Button variant="outline" size="sm" onClick={()=>onExport([
       ...matches.map(m=>({adquirente:m.provider,canal:m.channel,data:m.date,valor_centavos:m.expected,conta:m.bank,data_banco:m.bankDate,evidencia:m.evidence,situacao:active.has(m.key)?"Confirmado":m.bankEntryId&&used.has(m.bankEntryId)?"Crédito já utilizado":m.status,registro_banco:active.get(m.key)?.bank_entry_id??m.bankEntryId})),
       ...confirmedRows.filter(l=>!matches.some(m=>m.key===l.source_key)).map(l=>({adquirente:l.provider,canal:"",data:l.source_date,valor_centavos:l.expected_cents,conta:bankById.get(l.bank_entry_id)?.bank??null,data_banco:bankById.get(l.bank_entry_id)?.date??null,evidencia:"Vínculo histórico: conferir",situacao:"Confirmado",registro_banco:l.bank_entry_id}))
     ])}>Exportar evidências</Button></div>
+    {filter==="destination"&&<p className="text-sm text-amber-500">Pagamentos liberados com contrapartida no próprio relatório PagBank. Não são depósitos bancários comprovados. Importe o extrato de movimentações da conta PagBank para confirmar o destino.</p>}
+    {filter==="pending"&&<p className="text-xs text-muted-foreground">Vero e Banricompras: datas previstas de liquidação precisam de comprovante de crédito efetivo; ausência de vínculo não significa inadimplência.</p>}
     {filter==="review"&&<p className="text-sm text-amber-500">Coincidência de data e valor não prova a origem de um PIX. Confira comprovante ou identificador no ERP. Essas linhas não podem ser confirmadas em lote.</p>}
     {filter==="ready"&&<div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" disabled={disabled||!ready.length} onClick={()=>{setSelected(new Set(ready.slice(0,100).map(m=>m.key)));setChecked(false);}}>Selecionar até 100</Button><Button size="sm" variant="ghost" disabled={busy||!selected.size} onClick={()=>{setSelected(new Set());setChecked(false);}}>Limpar seleção</Button></div>}
     <div className="overflow-x-auto rounded-lg border"><table className="w-full text-sm">

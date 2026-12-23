@@ -6,6 +6,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/integrations/supabase/types";
 import {
   parseAcquirerReport,
+  buildVlozUsageUnits,
+  remainingVlozEvidence,
   reconcileBankDeposits,
   type Report,
   type SupplierTitle,
@@ -213,7 +215,7 @@ export const confirmAcquirerBankLinks=createServerFn({method:"POST"})
     const reports=(r.data??[]).map(row=>row.report as unknown as Report);
     const fresh=reconcileBankDeposits(reports,banks);
     const rows=data.pairs.map(pair=>{
-      const m=fresh.find(x=>x.key===pair.key&&x.bankEntryId===pair.bankEntryId&&x.status==="sugestão exata"&&x.channel!=="pix");
+      const m=fresh.find(x=>x.key===pair.key&&x.bankEntryId===pair.bankEntryId&&x.status==="sugestão exata"&&x.channel!=="pix"&&x.channel!=="wallet-release");
       if(!m)throw new Error("Evidência alterada ou insuficiente. Atualize a análise; nenhum vínculo foi gravado.");
       return {company_id:data.companyId,bank_entry_id:pair.bankEntryId,period:data.period,scope:data.scope,source_key:pair.key,provider:m.provider,source_date:m.date,expected_cents:m.expected,created_by:context.userId};
     }).sort((a,b)=>a.bank_entry_id.localeCompare(b.bank_entry_id));
@@ -234,9 +236,11 @@ export const revokeAcquirerBankLink=createServerFn({method:"POST"})
 export const loadSupplierTitles = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((value: unknown) => Period.parse(value))
-  .handler(async ({ context, data }) => {
+  .handler(async ({ context, data }) => querySupplierTitles(context.supabase,data.companyId,data.start,data.end));
+
+async function querySupplierTitles(client:SupabaseClient<Database>,companyId:string,start:string,end:string) {
     // Titles can precede settlement; review a bounded window and match document references only.
-    const cutoff = new Date(Date.parse(data.start) - 180 * 86400000)
+    const cutoff = new Date(Date.parse(start) - 180 * 86400000)
       .toISOString()
       .slice(0, 10);
     type Row = {
@@ -250,14 +254,14 @@ export const loadSupplierTitles = createServerFn({ method: "POST" })
     };
     const rows = await fetchAllRows<Row>(
       (from, to) =>
-        context.supabase
+        client
           .from("transactions")
           .select("id,date,description,notes,amount_cents,status,parties(name)")
-          .eq("company_id", data.companyId)
+          .eq("company_id", companyId)
           .eq("kind", "expense")
           .is("deleted_at", null)
           .gte("date", cutoff)
-          .lte("date", data.end)
+          .lte("date", shiftDate(end,90))
           .order("date", { ascending: true })
           .order("id", { ascending: true })
           .range(from, to) as unknown as PromiseLike<{
@@ -278,4 +282,43 @@ export const loadSupplierTitles = createServerFn({ method: "POST" })
         amount: r.amount_cents,
         status: r.status,
       })) satisfies SupplierTitle[];
-  });
+}
+
+async function queryVlozAudit(client:SupabaseClient<Database>,data:z.infer<typeof LinkScope>){
+  const {start,end}=parsePeriod(data.period);
+  const [records,titles,allocations]=await Promise.all([
+    client.from("acquirer_reconciliation_reports").select("id,report").eq("company_id",data.companyId).eq("period",data.period).eq("kind","vloz-balance").or("scope.eq."+data.scope+",scope.like."+data.scope+":%").order("created_at",{ascending:true}).order("id",{ascending:true}).limit(100),
+    querySupplierTitles(client,data.companyId,start,end),
+    fetchAllRows<Database["public"]["Tables"]["vloz_supplier_evidence"]["Row"]>((from,to)=>client.from("vloz_supplier_evidence").select("*").eq("company_id",data.companyId).is("revoked_at",null).order("id",{ascending:true}).range(from,to)),
+  ]);
+  if(records.error)throw new Error(records.error.message);
+  if(records.data?.length===100)throw new Error("Muitos relatórios no período; revise a importação.");
+  const usage=buildVlozUsageUnits((records.data??[]).map(r=>({id:r.id,report:r.report as unknown as Report})));
+  return {usage,titles,allocations};
+}
+export const loadVlozSupplierAudit=createServerFn({method:"POST"})
+ .middleware([requireSupabaseAuth])
+ .inputValidator((value:unknown)=>LinkScope.parse(value))
+ .handler(async({context,data})=>queryVlozAudit(context.supabase,data));
+
+export const confirmVlozSupplierEvidence=createServerFn({method:"POST"})
+ .middleware([requireSupabaseAuth])
+ .inputValidator((value:unknown)=>LinkScope.extend({sourceKey:z.string().min(1).max(250),titleId:z.string().uuid(),appliedCents:z.number().int().positive().max(Number.MAX_SAFE_INTEGER),reference:z.string().trim().min(5).max(250),confirmed:z.literal(true)}).parse(value))
+ .handler(async({context,data})=>{
+   const a=await queryVlozAudit(context.supabase,data);
+   const u=a.usage.find(x=>x.key===data.sourceKey), t=a.titles.find(x=>x.id===data.titleId);
+   if(!u||!t)throw new Error("Abatimento ou título indisponível. Atualize a análise.");
+   const remaining=remainingVlozEvidence(u.key,t.id,u.credit.amount,t.amount,a.allocations);
+   if(data.appliedCents>remaining.maximum)throw new Error("Valor superior ao saldo disponível.");
+   const {error}=await context.supabase.from("vloz_supplier_evidence").insert({company_id:data.companyId,report_id:u.reportId,credit_index:u.creditIndex,source_key:u.key,title_id:t.id,applied_cents:data.appliedCents,source_cents:u.credit.amount,source_date:u.credit.date,reference:data.reference,created_by:context.userId});
+   if(error)throw new Error(error.code==="23505"?"Título já vinculado a esse abatimento. Revogue e refaça se necessário.":error.message);
+   return {confirmed:true};
+ });
+export const revokeVlozSupplierEvidence=createServerFn({method:"POST"})
+ .middleware([requireSupabaseAuth])
+ .inputValidator((value:unknown)=>Company.extend({linkId:z.string().uuid(),confirmed:z.literal(true)}).parse(value))
+ .handler(async({context,data})=>{
+   const {data:row,error}=await context.supabase.from("vloz_supplier_evidence").update({revoked_at:new Date().toISOString(),revoked_by:context.userId}).eq("company_id",data.companyId).eq("id",data.linkId).is("revoked_at",null).select("id").maybeSingle();
+   if(error||!row)throw new Error(error?.message??"Vínculo indisponível.");
+   return {revoked:true};
+ });

@@ -602,11 +602,11 @@ export function reconcileAcquirers(reports: readonly Report[]) {
     });
   return { sales, pg, matches, balanceReports, warnings };
 }
-export type SettlementStatus = "sugestão exata" | "revisão individual" | "ambíguo" | "pendente" | "sem crédito disponível" | "ajuste líquido" | "vínculo bancário existente";
+export type SettlementStatus = "sugestão exata" | "revisão individual" | "ambíguo" | "pendente" | "sem crédito disponível" | "ajuste líquido" | "vínculo bancário existente" | "saldo liberado — destino a comprovar";
 type SettlementUnit = {
   key: string;
   provider: string;
-  channel: "card" | "pix" | "remittance" | "own-remittance";
+  channel: "card" | "pix" | "remittance" | "own-remittance" | "wallet-release";
   date: string;
   expected: number;
   sourceCount: number;
@@ -631,20 +631,37 @@ export function reconcileBankDeposits(reports: readonly Report[], banks: readonl
       continue;
     }
     if (r.provider === "cielo" && /CREDITO DE RECEBIVEIS.*GRAVAME/.test(category)) continue;
+    if (r.provider === "vero" && /BANRIC\s*ARD/.test(category)) {
+      add({ key: "vero|banricard|" + r.date, provider: "Banricard (Vero)", channel: "card", date: r.date, expected: r.net });
+      continue;
+    }
     add({ key: r.provider + "|card|" + r.date, provider: r.provider, channel: "card", date: r.date, expected: r.net });
   }
   for (const r of audit.pg) {
+    const released = new Map<string, number>();
+    for (const e of r.events) {
+      if (e.bucket === "DISPONIVEL" && e.amount > 0 && /PAGAMENTO LIBERADO/.test(e.type)) {
+        const key = e.date + "|" + e.time + "|" + e.amount;
+        released.set(key, (released.get(key) ?? 0) + 1);
+      }
+    }
     for (const e of r.events) {
       if (e.amount >= 0 || e.bucket !== "DISPONIVEL") continue;
       if (e.ownRemittance === true) {
         add({ key: "pagbank|own|" + r.scope + "|" + e.date + "|" + r.id, provider: r.hasSplit ? "PagBank Votoran (repasse)" : "PagBank (repasse próprio)", channel: "own-remittance", date: e.date, expected: -e.amount, cnpj: r.scope.split(":")[0] });
       } else if (/LIBERACAO DE SALDO EM CONTA/.test(e.type)) {
+        const pair = e.date + "|" + e.time + "|" + (-e.amount);
+        if ((released.get(pair) ?? 0) > 0) {
+          released.set(pair, released.get(pair)! - 1);
+          add({ key: "pagbank|wallet|" + r.scope + "|" + e.date, provider: r.hasSplit ? "PagBank Votoran — saldo liberado" : "PagBank — saldo liberado", channel: "wallet-release", date: e.date, expected: -e.amount });
+          continue;
+        }
         add({ key: "pagbank|remittance|" + r.scope + "|" + e.date, provider: r.hasSplit ? "PagBank Votoran" : "pagbank", channel: "remittance", date: e.date, expected: -e.amount, cnpj: r.scope.split(":")[0] });
       }
     }
   }
   const movements: BankEvidenceRow[] = banks.flatMap((b, i) => b.rows.map((r, j) => ({ ...r, key: i + ":" + j, bank: b.bank }))).filter(r => r.amount > 0);
-  const pattern = (provider: string) => provider === "banricompras" ? /BANRICOMPRAS/ : provider === "vero" ? /\bVERO\b|BANRICARD|BANRISUL CARTOES/ : /^cielo/i.test(provider) ? /\bCIELO\b/ : /PAGBANK|PAGSEGURO|PAG SEGURO/;
+  const pattern = (provider: string) => provider === "Banricard (Vero)" ? /BANRIC\s*ARD/ : provider === "banricompras" ? /BANRICOMPRAS/ : provider === "vero" ? /\bVERO\b|BANRISUL CARTOES/ : /^cielo/i.test(provider) ? /\bCIELO\b/ : /PAGBANK|PAGSEGURO|PAG SEGURO/;
   const labeledProvider = /\bCIELO\b|PAGBANK|PAGSEGURO|PAG SEGURO|\bVERO\b|BANRICOMPRAS|BANRICARD|BANRISUL CARTOES/;
   const days = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / 86400000;
   const values = [...units.values()].sort((a,b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key));
@@ -654,7 +671,7 @@ export function reconcileBankDeposits(reports: readonly Report[], banks: readonl
   // Owner-document remittances outrank provider-label suggestions. Reserve every
   // competing movement for that stronger class, even when the class is ambiguous.
   for (const unit of [...values.filter(u=>u.channel==="own-remittance"),...values.filter(u=>u.channel!=="own-remittance")]) {
-    if (unit.expected <= 0) continue;
+    if (unit.expected <= 0 || unit.channel === "wallet-release") continue;
     const options = movements.filter(m => {
       if (m.amount !== unit.expected) return false;
       const lag = days(unit.date,m.date);
@@ -670,7 +687,7 @@ export function reconcileBankDeposits(reports: readonly Report[], banks: readonl
   const weak = new Map<string, BankEvidenceRow[]>();
   const weakClaims = new Map<string, number>();
   for (const unit of values) {
-    if (unit.expected <= 0 || strong.get(unit.key)?.length) continue;
+    if (unit.expected <= 0 || unit.channel === "wallet-release" || strong.get(unit.key)?.length) continue;
     const options = movements.filter(m => {
       if (m.amount !== unit.expected || m.date !== unit.date || strongClaims.has(m.key) || labeledProvider.test(clean(m.description))) return false;
       if (unit.channel === "pix") return /PIX RECEBIDO|RECEBIMENTO PIX|PIX REC[. ]|CREDITO PIX/.test(clean(m.description)) && !nonOperatingMovement(m.description);
@@ -687,7 +704,7 @@ export function reconcileBankDeposits(reports: readonly Report[], banks: readonl
     const exact = s.length===1 && strongClaims.get(s[0].key)===1;
     const review = !s.length && w.length===1 && weakClaims.get(w[0].key)===1;
     const hit = exact?s[0]:review?w[0]:null;
-    let status: SettlementStatus = unit.expected===0?"sem crédito disponível":unit.expected<0?"ajuste líquido":exact?"sugestão exata":review?"revisão individual":s.length||w.length?"ambíguo":"pendente";
+    let status: SettlementStatus = unit.channel==="wallet-release"?"saldo liberado — destino a comprovar":unit.expected===0?"sem crédito disponível":unit.expected<0?"ajuste líquido":exact?"sugestão exata":review?"revisão individual":s.length||w.length?"ambíguo":"pendente";
     if (hit?.reconciliationStatus && hit.reconciliationStatus !== "unmatched") status = "vínculo bancário existente";
     return {
       ...unit,
@@ -698,7 +715,7 @@ export function reconcileBankDeposits(reports: readonly Report[], banks: readonl
       bankEntryId: hit?.source??null,
       candidateCount: s.length || w.length,
       status,
-      evidence: exact ? (unit.channel === "own-remittance" ? "Documento do titular, data e valor" : "Adquirente, valor e data (até 3 dias corridos)") : review ? "Somente data e valor; confira o comprovante" : null,
+      evidence: unit.channel === "wallet-release" ? "Contrapartida de liberação no próprio relatório; necessário extrato da conta PagBank para confirmar destino." : exact ? (unit.channel === "own-remittance" ? "Documento do titular, data e valor" : "Adquirente, valor e data (até 3 dias corridos)") : review ? "Somente data e valor; confira o comprovante" : null,
     };
   });
 }
@@ -826,4 +843,31 @@ export function ownRemittanceEvidence(
   entry: { posted_at: string; amount_cents: number; description: string },
 ) {
   return ownRemittanceMatcher(reports)(entry);
+}
+
+/** Canonical balance transition, not the invoice row or import filename. */
+export function vlozUsageKey(scope:string,c:Credit){
+  return [scope.split(":")[0],c.date,c.order,c.opening,c.closing,c.amount].join("|");
+}
+export function buildVlozUsageUnits(records:readonly {id:string;report:Report}[]){
+  const units=new Map<string,{key:string;reportId:string;creditIndex:number;credit:Credit;invoices:string[]}>();
+  for(const {id,report} of records){
+    if(report.kind!=="vloz-balance")continue;
+    report.credits.forEach((c,creditIndex)=>{
+      if(c.kind!=="use"||c.amount<=0||c.opening-c.amount!==c.closing||!Number.isSafeInteger(c.amount))return;
+      const key=vlozUsageKey(report.scope,c);
+      const previous=units.get(key);
+      if(previous){
+        if(c.invoice&&!previous.invoices.includes(c.invoice))previous.invoices.push(c.invoice);
+      }else if(!c.repeated){
+        units.set(key,{key,reportId:id,creditIndex,credit:c,invoices:c.invoice?[c.invoice]:[]});
+      }
+    });
+  }
+  return [...units.values()].sort((a,b)=>a.credit.date.localeCompare(b.credit.date)||a.key.localeCompare(b.key));
+}
+export function remainingVlozEvidence(sourceKey:string,titleId:string,sourceCents:number,titleCents:number,allocations:readonly {source_key:string;title_id:string;applied_cents:number}[]){
+  const sourceRemaining=sourceCents-allocations.filter(a=>a.source_key===sourceKey).reduce((n,a)=>n+a.applied_cents,0);
+  const titleRemaining=titleCents-allocations.filter(a=>a.title_id===titleId).reduce((n,a)=>n+a.applied_cents,0);
+  return {sourceRemaining,titleRemaining,maximum:Math.max(0,Math.min(sourceRemaining,titleRemaining))};
 }

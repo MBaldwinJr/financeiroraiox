@@ -305,3 +305,28 @@ test("acquirer evidence has RLS, reversible history, uniqueness and posting guar
   assert.match(f,/status==="sugestão exata"&&x.channel!=="pix"/);
   assert.match(f,/\.insert\(rows\)/);
 });
+
+test("PagBank mirrored release is not proof of external bank deposit",async()=>{
+  const [,d]=await modules;
+  const pg=report("pagbank",{events:[event("PAGAMENTO LIBERADO","DISPONIVEL",10000),event("LIBERACAO DE SALDO EM CONTA","DISPONIVEL",-10000)]});
+  const bank={bank:"Banco",opening:null,closing:null,warnings:[],rows:[{date:"2026-01-05",amount:10000,description:"PAGBANK",source:"bank",balance:null,reference:null}]};
+  const [m]=d.reconcileBankDeposits([pg],[bank]);assert.equal(m.channel,"wallet-release");assert.equal(m.expected,10000);assert.equal(m.bankEntryId,null);assert.equal(m.status,"saldo liberado — destino a comprovar");
+});
+test("Vero Banricard is separately identified, without treating other forecast rows as the same credit",async()=>{
+  const [,d]=await modules;
+  const rows=[{...sale,category:"BANRIC ARD Voucher",status:"previsto",net:6935},{...sale,category:"Mastercard",status:"previsto",net:14756}];
+  const bank={bank:"Banco",opening:null,closing:null,warnings:[],rows:[{date:sale.date,amount:6935,description:"BANRICARD",source:"voucher",balance:null,reference:null}]};
+  const m=d.reconcileBankDeposits([report("vero",{rows})],[bank]);assert.equal(m.length,2);assert.equal(m.find(x=>x.provider==="Banricard (Vero)").bankEntryId,"voucher");assert.equal(m.find(x=>x.provider==="vero").status,"pendente");
+});
+test("Vloz use is deduplicated across overlapping reports and repeated invoice rows",async()=>{
+  const [,d]=await modules;
+  const c=credit("use",300,1000,700);
+  const units=d.buildVlozUsageUnits([{id:"one",report:report("vloz-balance",{credits:[c,{...c,repeated:true,invoice:"123456789-1"},credit("use",999,1000,700)]})},{id:"two",report:report("vloz-balance",{period:"2026-01-05/2026-01-10",credits:[c]})}]);
+  assert.equal(units.length,1);assert.equal(units[0].reportId,"one");assert.equal(units[0].invoices.length,2);
+  assert.deepEqual(d.remainingVlozEvidence(units[0].key,"t",300,200,[{source_key:units[0].key,title_id:"another",applied_cents:100},{source_key:"previous",title_id:"t",applied_cents:150}]),{sourceRemaining:200,titleRemaining:50,maximum:50});
+});
+test("Vloz evidence guards immutable source, supplier and amount, without posting",()=>{
+ const sql=fs.readFileSync(path.join(__dirname,"../supabase/migrations/20261223120000_vloz_supplier_evidence.sql"),"utf8");
+ for(const pattern of [/enable row level security/,/migration_stage\.can_write/,/pg_advisory_xact_lock/,/for update of x/,/applied_cents\+source_used/,/applied_cents\+title_used/,/grant update\(revoked_at,revoked_by\)/]) assert.match(sql,pattern);
+ assert.doesNotMatch(sql,/security definer|insert into public\.transactions|update public\.transactions/i);
+});
