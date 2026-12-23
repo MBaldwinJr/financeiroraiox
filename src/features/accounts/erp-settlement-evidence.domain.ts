@@ -1,6 +1,12 @@
 /** Compare an explicitly mapped report of supplier settlements with the current
  * authorized bank-batch candidates. This module is deliberately read-only:
  * no imported report, name or reference becomes proof or an accounting entry. */
+/** AGNE exports can use UTF-8 or Windows-1252. Decode before spreadsheet parsing. */
+export function decodeSettlementCsv(bytes:ArrayBuffer):string{
+  let text:string;
+  try{text=new TextDecoder("utf-8",{fatal:true}).decode(bytes);}catch{text=new TextDecoder("windows-1252").decode(bytes);}
+  return text.replace(/^\uFEFF/,"");
+}
 export type SettlementField="date"|"amount"|"party"|"document"|"taxId"|"bankReference";
 export type FieldMap=Record<SettlementField,number|null>;
 export const FIELD_LABELS:Record<SettlementField,string>={date:"Data da baixa",amount:"Valor pago",party:"Fornecedor",document:"Documento ERP / NF",taxId:"CPF/CNPJ",bankReference:"Referência bancária"};

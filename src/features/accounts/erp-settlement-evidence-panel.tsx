@@ -2,7 +2,7 @@ import {useMemo,useState} from "react";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {formatBRL} from "@/lib/money";
-import {FIELD_LABELS,compareSettlementEvidence,parseSettlementGrid,suggestFieldMap,validFieldMap,type CandidateForEvidence,type FieldMap,type SettlementField,type SettlementComparison,type EvidenceState} from "./erp-settlement-evidence.domain";
+import {FIELD_LABELS,decodeSettlementCsv,compareSettlementEvidence,parseSettlementGrid,suggestFieldMap,validFieldMap,type CandidateForEvidence,type FieldMap,type SettlementField,type SettlementComparison,type EvidenceState} from "./erp-settlement-evidence.domain";
 import {closeCsvCell} from "./monthly-reconciliation.domain";
 
 const labels:Record<EvidenceState,string>={coincidencias:"Coincidências nos dois lados",parcial:"Identificação parcial","data-valor":"Somente data e valor",divergencia:"Divergência",ambiguo:"Ambíguo","sem-candidato":"Sem candidato"};
@@ -28,7 +28,8 @@ export function ErpSettlementEvidencePanel({month,candidates,onResult,disabled}:
     setLoading(true);
     try{
       const XLSX=await import("xlsx");
-      const wb=XLSX.read(await file.arrayBuffer(),{type:"array",raw:true,cellDates:false});
+      const bytes=await file.arrayBuffer();
+      const wb=/\.csv$/i.test(file.name)?XLSX.read(decodeSettlementCsv(bytes),{type:"string",raw:true,cellDates:false}):XLSX.read(bytes,{type:"array",raw:true,cellDates:false});
       if(wb.SheetNames.length>20)throw new Error("Arquivo com mais de 20 abas. Exporte somente as baixas.");
       const loaded=wb.SheetNames.map(name=>{
         const ws=wb.Sheets[name],range=ws["!ref"]?XLSX.utils.decode_range(ws["!ref"]):null;
@@ -57,7 +58,7 @@ export function ErpSettlementEvidencePanel({month,candidates,onResult,disabled}:
   const counts=Object.keys(labels).map(status=>[labels[status as EvidenceState],results.filter(r=>r.status===status).length] as const);
   const reviewPages=Math.max(1,Math.ceil((results.length+parsed.invalid.length)/15));
   const reviewRows=[...results.map(r=>({line:r.source.line,r})),...parsed.invalid.map(r=>({line:r.line,error:r.reason}))].sort((a,b)=>a.line-b.line);
-  return <details className="rounded-lg border border-primary/30 p-3" open={undefined}>
+  return <details className="rounded-lg border border-primary/30 p-3">
     <summary className="cursor-pointer font-medium text-sm">Cruzar relatório de baixas AGNE</summary>
     <div className="space-y-3 pt-3">
       <p className="text-xs text-muted-foreground">Use o relatório de contas a pagar efetivamente baixadas no mês, e não a relação de títulos em aberto. A leitura é local, sem armazenar o arquivo nem criar lançamentos. Referência do banco e número do título ERP são campos diferentes. Use datas DD/MM/AAAA ou AAAA-MM-DD e valores em reais com até duas casas decimais. Confira os identificadores (inclusive zeros à esquerda).</p>

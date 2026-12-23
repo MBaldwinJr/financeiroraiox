@@ -57,3 +57,13 @@ test("optimized previews retain one-to-one matching and fingerprint identity wit
  assert.match(erp,/hashes as materialized/);assert.match(erp,/t.fingerprint=r.fingerprint/);assert.match(erp,/occurrence=1/);
  for(const sql of [bank,erp]){assert.match(sql,/stable security invoker/);assert.match(sql,/is_member/);assert.doesNotMatch(sql,/insert into|update public\.|delete from|security definer/i);}
 });
+test("CSV preserves Brazilian accents and leading zeros in UTF-8 and Windows-1252",async()=>{
+ const m=await d,XLSX=require("xlsx");
+ const utf=new TextEncoder().encode("Fornecedor;Documento ERP\nSão João;00012345").buffer;
+ const cp=Uint8Array.from(Buffer.from("Fornecedor;Documento ERP\nSão João;00012345","latin1")).buffer;
+ for(const bytes of [utf,cp]){
+  const wb=XLSX.read(m.decodeSettlementCsv(bytes),{type:"string",raw:true,cellDates:false});
+  const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:false,defval:""});
+  assert.deepEqual(rows[1],["São João","00012345"]);
+ }
+});
