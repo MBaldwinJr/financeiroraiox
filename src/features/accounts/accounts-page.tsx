@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dialog";
 import { createBankAccount, listBankAccounts } from "@/features/catalog/catalog.functions";
 import { formatBRL, toCents } from "@/lib/money";
+import { BankBatchPanel } from "./bank-batch-panel";
 import { AcquirerReconciliationPanel } from "./acquirer-reconciliation-panel";
 import { StatementIntakePanel } from "./statement-intake-panel";
 import { BankReconciliationPanel } from "@/features/accounts/bank-reconciliation-panel";
@@ -29,16 +30,17 @@ export function BankAccountsPage() {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [acquirersOpen,setAcquirersOpen]=useState(false);
+  const [batchOpen,setBatchOpen]=useState(false);
   const [selectedAcquirerPeriod,setSelectedAcquirerPeriod]=useState<string|undefined>();
   const [name, setName] = useState("");
   const [balance, setBalance] = useState("0");
   const [reconciliationAccountId, setReconciliationAccountId] = useState<string | null>(null);
   const [selectedImportId,setSelectedImportId]=useState<string|undefined>();
   const reconciliationRef=useRef<HTMLDivElement>(null);
-  useEffect(()=>{setReconciliationAccountId(null);setSelectedImportId(undefined);setAcquirersOpen(false);setSelectedAcquirerPeriod(undefined);},[companyId]);
-  useEffect(()=>{if(reconciliationAccountId||acquirersOpen)reconciliationRef.current?.scrollIntoView({behavior:"smooth",block:"start"});},[reconciliationAccountId,acquirersOpen,selectedImportId,selectedAcquirerPeriod]);
-  const openBank=(id:string,importId?:string)=>{setAcquirersOpen(false);setSelectedImportId(importId);setReconciliationAccountId(id);};
-  const openAcquirers=(period?:string)=>{setReconciliationAccountId(null);setSelectedImportId(undefined);setSelectedAcquirerPeriod(period);setAcquirersOpen(true);};
+  useEffect(()=>{setReconciliationAccountId(null);setSelectedImportId(undefined);setAcquirersOpen(false);setSelectedAcquirerPeriod(undefined);setBatchOpen(false);},[companyId]);
+  useEffect(()=>{if(reconciliationAccountId||acquirersOpen||batchOpen)reconciliationRef.current?.scrollIntoView({behavior:"smooth",block:"start"});},[reconciliationAccountId,acquirersOpen,selectedImportId,selectedAcquirerPeriod,batchOpen]);
+  const openBank=(id:string,importId?:string)=>{setBatchOpen(false);setAcquirersOpen(false);setSelectedImportId(importId);setReconciliationAccountId(id);};
+  const openAcquirers=(period?:string)=>{setBatchOpen(false);setReconciliationAccountId(null);setSelectedImportId(undefined);setSelectedAcquirerPeriod(period);setAcquirersOpen(true);};
 
   const accounts = useQuery({
     queryKey: ["bank-accounts", companyId],
@@ -75,6 +77,7 @@ export function BankAccountsPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+        <Button variant={batchOpen?"default":"outline"} onClick={()=>{setBatchOpen(!batchOpen);setAcquirersOpen(false);setReconciliationAccountId(null);}}><ArrowLeftRight className="mr-2 h-4 w-4"/> Conciliação em lote</Button>
         <Button variant={acquirersOpen?"default":"outline"} onClick={()=>acquirersOpen?setAcquirersOpen(false):openAcquirers()}><ArrowLeftRight className="mr-2 h-4 w-4"/> Conciliação de adquirentes e Vloz</Button>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
@@ -160,6 +163,7 @@ export function BankAccountsPage() {
         )}
       </section>
       <div ref={reconciliationRef} className="scroll-mt-4" />
+      {batchOpen && companyId && <BankBatchPanel key={companyId} companyId={companyId} onClose={()=>setBatchOpen(false)} onOpenBank={openBank}/>}
       {acquirersOpen && companyId && <AcquirerReconciliationPanel key={companyId+":"+(selectedAcquirerPeriod??"latest")} companyId={companyId} initialPeriod={selectedAcquirerPeriod} onClose={()=>setAcquirersOpen(false)}/>}
       {reconciliationAccountId && companyId && (
         <BankReconciliationPanel

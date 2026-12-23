@@ -1,0 +1,79 @@
+import { useEffect,useMemo,useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
+import { useQuery,useMutation,useQueryClient } from "@tanstack/react-query";
+import { Card,CardContent,CardHeader,CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { formatBRL } from "@/lib/money";
+import { toast } from "sonner";
+import { confirmBankBatch,previewBankBatch } from "./bank-batch.functions";
+import { STATEMENT_MONTH_PATTERN } from "./statement-history";
+
+const PAGE_SIZE=20;
+export function BankBatchPanel({companyId,onClose,onOpenBank}:{companyId:string;onClose:()=>void;onOpenBank:(accountId:string,importId:string)=>void}) {
+  const preview=useServerFn(previewBankBatch), confirm=useServerFn(confirmBankBatch), qc=useQueryClient();
+  const [month,setMonth]=useState<string>();
+  const [tab,setTab]=useState<"ready"|"review">("ready");
+  const [page,setPage]=useState(0);
+  const [selected,setSelected]=useState<Set<string>>(new Set());
+  const [confirmed,setConfirmed]=useState(false);
+  const query=useQuery({queryKey:["bank-batch",companyId,month??"latest"],queryFn:()=>preview({data:{companyId,month}}),staleTime:0,refetchOnWindowFocus:false});
+  const data=query.data;
+  useEffect(()=>{setSelected(new Set());setConfirmed(false);setPage(0);},[data,month]);
+  const rows=useMemo(()=>data?.rows.filter(r=>r.state===tab)??[],[data,tab]);
+  const ready=useMemo(()=>data?.rows.filter(r=>r.state==="ready")??[],[data]);
+  const approved=data?.rows.filter(r=>selected.has(r.entryId))??[];
+  const pages=Math.max(1,Math.ceil(rows.length/PAGE_SIZE));
+  const mutation=useMutation({
+    mutationFn:()=>confirm({data:{companyId,month:data!.month,pairs:approved.map(r=>({entryId:r.entryId,transactionId:r.transactionId,reviewed:r.state==="review"})),confirmed:true}}),
+    onSuccess:async result=>{
+      toast.success(`${result.matched} movimentações conciliadas. Nenhum lançamento foi criado.`);
+      setSelected(new Set()); setConfirmed(false);
+      await Promise.all(["bank-batch","bank-accounts","bank-statement-imports","bank-statement-entries","transactions","acquirer-bank-evidence"].map(k=>qc.invalidateQueries({queryKey:[k,companyId]})));
+    },
+    onError:e=>{toast.error(e.message);setSelected(new Set());setConfirmed(false);void query.refetch();}
+  });
+  const toggle=(id:string,checked:boolean)=>{setConfirmed(false);setSelected(prev=>{const next=new Set(prev);if(checked&&next.size<100)next.add(id);else if(!checked)next.delete(id);return next;});};
+  const disabled=query.isFetching||mutation.isPending;
+  return <Card className="glass-card">
+    <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+      <div><CardTitle>Conciliação bancária em lote</CardTitle>
+        <p className="mt-1 text-sm text-muted-foreground">Analise todas as contas do mês. Associe despesas já pagas com data e valor exatos. Sugestões fortes podem ser selecionadas em grupo; as demais exigem conferência individual.</p></div>
+      <Button variant="outline" onClick={onClose} disabled={mutation.isPending}>Fechar</Button>
+    </CardHeader>
+    <CardContent className="space-y-4">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="space-y-1 text-sm">Mês de referência<Input type="month" value={month??data?.month??""} onChange={e=>{if(STATEMENT_MONTH_PATTERN.test(e.target.value))setMonth(e.target.value);}} disabled={mutation.isPending}/></label>
+        <Button variant="outline" disabled={disabled} onClick={()=>void query.refetch()}> {query.isFetching?"Analisando…":"Atualizar análise"}</Button>
+      </div>
+      {query.isError?<p role="alert" className="text-sm text-destructive">Não foi possível analisar os extratos: {query.error.message}</p>:null}
+      {data&&!query.isError&&<>
+        <div className="grid gap-2 grid-cols-2 lg:grid-cols-4">
+          {[["Movimentos no mês",data.counts.total],["Conciliados",data.counts.matched],["Sugestões fortes",data.counts.ready],["Identificação pendente",data.counts.review],["Ambíguos",data.counts.ambiguous],["Sem correspondência",data.counts.unmatched],["Créditos, taxas e especiais",data.counts.special],["Ignorados",data.counts.ignored]].map(([label,n])=><div key={label} className="rounded-lg border p-3"><div className="text-xs text-muted-foreground">{label}</div><div className="text-xl font-semibold tabular-nums">{n}</div></div>)}
+        </div>
+        <p className="text-xs text-muted-foreground">Créditos, taxas, repasses, split e Vloz permanecem nos conciliadores específicos. Casos sem identificação forte exigem marcar individualmente após conferir o favorecido; coincidência de valor e data não é prova de pagamento.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant={tab==="ready"?"default":"outline"} onClick={()=>{setTab("ready");setPage(0);}}>Sugestões fortes ({data.counts.ready})</Button>
+          <Button size="sm" variant={tab==="review"?"default":"outline"} onClick={()=>{setTab("review");setPage(0);}}>Revisão individual ({data.counts.review})</Button>
+        </div>
+        {tab==="ready"&&<div className="flex flex-wrap gap-2 items-center"><Button size="sm" variant="outline" disabled={disabled||!ready.length} onClick={()=>{setSelected(new Set(ready.slice(0,100).map(r=>r.entryId)));setConfirmed(false);}}>Selecionar até 100 sugestões</Button><Button size="sm" variant="ghost" disabled={disabled||!selected.size} onClick={()=>{setSelected(new Set());setConfirmed(false);}}>Limpar seleção</Button></div>}
+        {tab==="review"&&<p className="text-sm text-amber-500">Confira cada favorecido com o comprovante ou o ERP antes de marcar. Não há seleção automática nesta aba.</p>}
+        {!rows.length?<p className="py-5 text-sm text-muted-foreground">Nenhum caso nesta categoria.</p>:<div className="overflow-x-auto rounded-lg border">
+          <table className="w-full text-sm"><thead className="bg-muted/50 text-left text-xs text-muted-foreground"><tr><th className="p-3">Marcar</th><th className="p-3">Extrato</th><th className="p-3 text-right">Valor</th><th className="p-3">Lançamento existente</th><th className="p-3">Evidência</th><th className="p-3">Conferir</th></tr></thead>
+          <tbody>{rows.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE).map(r=><tr key={r.entryId} className="border-t">
+            <td className="p-3"><input type="checkbox" aria-label={`${tab==="review"?"Conferi individualmente":"Selecionar"} ${r.description}`} checked={selected.has(r.entryId)} disabled={disabled||(!selected.has(r.entryId)&&selected.size>=100)} onChange={e=>toggle(r.entryId,e.target.checked)}/></td>
+            <td className="p-3"><div className="font-medium">{r.description}</div><div className="text-xs text-muted-foreground">{r.date.split("-").reverse().join("/")} · {r.accountName}</div></td>
+            <td className="p-3 text-right whitespace-nowrap tabular-nums">{formatBRL(Math.abs(r.amountCents))}</td><td className="p-3">{r.transactionDescription}{r.partyName&&<div className="text-xs text-muted-foreground">{r.partyName}</div>}</td>
+            <td className="p-3 text-xs">{r.evidence??"Somente data e valor"}</td>
+            <td className="p-3"><Button size="sm" variant="ghost" disabled={mutation.isPending} onClick={()=>onOpenBank(r.accountId,r.importId)}>Abrir extrato</Button></td>
+          </tr>)}</tbody></table></div>}
+        {pages>1&&<div className="flex items-center justify-between"><Button size="sm" variant="outline" disabled={page===0} onClick={()=>setPage(p=>p-1)}>Anterior</Button><span className="text-xs text-muted-foreground">Página {page+1} de {pages}</span><Button size="sm" variant="outline" disabled={page+1>=pages} onClick={()=>setPage(p=>p+1)}>Próxima</Button></div>}
+        {selected.size>0&&<div className="rounded-lg border border-primary/40 p-4 space-y-3">
+          <p className="font-medium">{approved.length} selecionadas · {formatBRL(approved.reduce((sum,r)=>sum+Math.abs(r.amountCents),0))}</p>
+          <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} disabled={disabled} onChange={e=>setConfirmed(e.target.checked)} className="mt-1"/>Revisei os vínculos selecionados, inclusive cada sugestão sem identificação forte que marquei manualmente. Confirmo apenas a associação aos lançamentos existentes, sem criar despesas ou alterar valores.</label>
+          <Button disabled={disabled||!confirmed||!approved.length} onClick={()=>mutation.mutate()}>{mutation.isPending?"Conciliando…":`Confirmar ${approved.length} vínculos`}</Button>
+        </div>}
+      </>}
+    </CardContent>
+  </Card>;
+}
