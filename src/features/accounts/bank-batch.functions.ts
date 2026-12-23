@@ -13,8 +13,14 @@ const Preview = z.object({
     entryId: z.string().uuid(), importId: z.string().uuid(), accountId: z.string().uuid(),
     accountName: z.string(), date: z.string(), description: z.string(), amountCents: z.number().int(),
     transactionId: z.string().uuid(), transactionDescription: z.string(), partyName: z.string().nullable(),
+    bankReference:z.string().nullable(),
+    transactionDate:z.string(),paymentDate:z.string(),partyDocument:z.string().nullable(),
     evidence: z.string().nullable(), state: z.enum(["ready","review"]),
   })),
+});
+const ErpContext=z.object({
+  counts:z.object({eligible:Count,recovered:Count,withParty:Count,withDocument:Count,conflicts:Count}),
+  rows:z.array(z.object({transactionId:z.string().uuid(),conflict:z.boolean(),partyName:z.string().nullable(),document:z.string().nullable(),erpCode:z.string().nullable()}))
 });
 const Pair = z.object({ entryId: z.string().uuid(), transactionId: z.string().uuid(), reviewed:z.boolean() });
 
@@ -30,11 +36,19 @@ export const previewBankBatch = createServerFn({ method: "POST" })
       if (error) throw new Error(error.message);
       month = latest?.period_end?.slice(0,7) ?? new Date().toISOString().slice(0,7);
     }
-    const { data: result, error } = await context.supabase.rpc("preview_bank_statement_batch", {
-      p_company_id: data.companyId, p_month: month+"-01",
-    });
-    if (error) throw new Error(error.message);
-    return {month,...Preview.parse(result)};
+    const rpcArgs={p_company_id:data.companyId,p_month:month+"-01"};
+    const [bank,erp]=await Promise.all([
+      context.supabase.rpc("preview_bank_statement_batch",rpcArgs),
+      context.supabase.rpc("preview_erp_batch_context",rpcArgs),
+    ]);
+    if(bank.error||erp.error)throw new Error(bank.error?.message??erp.error?.message??"Não foi possível recuperar referências.");
+    const result=Preview.parse(bank.data);
+    const history=ErpContext.parse(erp.data);
+    const byTitle=new Map(history.rows.map(r=>[r.transactionId,r]));
+    return {month,counts:result.counts,erpContext:history.counts,rows:result.rows.map(r=>{
+      const h=byTitle.get(r.transactionId);
+      return {...r,erpParty:h?.partyName??null,erpDocument:h?.document??null,erpCode:h?.erpCode??null,erpConflict:h?.conflict??false,erpRecovered:!!h};
+    })};
   });
 
 export const confirmBankBatch = createServerFn({ method: "POST" })
