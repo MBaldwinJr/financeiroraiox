@@ -10,9 +10,9 @@ import { confirmBankBatch,previewBankBatch } from "./bank-batch.functions";
 import { STATEMENT_MONTH_PATTERN } from "./statement-history";
 
 const PAGE_SIZE=20;
-export function BankBatchPanel({companyId,onClose,onOpenBank}:{companyId:string;onClose:()=>void;onOpenBank:(accountId:string,importId:string)=>void}) {
+export function BankBatchPanel({companyId,initialMonth,onClose,onOpenBank}:{companyId:string;initialMonth?:string;onClose:()=>void;onOpenBank:(accountId:string,importId:string)=>void}) {
   const preview=useServerFn(previewBankBatch), confirm=useServerFn(confirmBankBatch), qc=useQueryClient();
-  const [month,setMonth]=useState<string>();
+  const [month,setMonth]=useState<string|undefined>(initialMonth);
   const [tab,setTab]=useState<"ready"|"review">("ready");
   const [page,setPage]=useState(0);
   const [selected,setSelected]=useState<Set<string>>(new Set());

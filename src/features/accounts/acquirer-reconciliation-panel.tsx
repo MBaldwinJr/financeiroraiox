@@ -78,10 +78,12 @@ export function AcquirerReconciliationPanel({
   companyId,
   onClose,
   initialPeriod,
+  initialTab,
 }: {
   companyId: string;
   onClose: () => void;
   initialPeriod?: string;
+  initialTab?: "bank"|"supplier";
 }) {
   const qc = useQueryClient();
   const save = useServerFn(saveAcquirerReport),
@@ -412,7 +414,7 @@ export function AcquirerReconciliationPanel({
                 {w}
               </p>
             ))}
-            <Tabs defaultValue="fees">
+            <Tabs defaultValue={initialTab??"fees"}>
               <TabsList className="flex h-auto flex-wrap">
                 <TabsTrigger value="fees">Taxas</TabsTrigger>
                 <TabsTrigger value="split">Split/Vloz</TabsTrigger>
