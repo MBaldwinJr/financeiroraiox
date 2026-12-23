@@ -7,6 +7,8 @@ import { Input } from "@/components/ui/input";
 import { formatBRL } from "@/lib/money";
 import { toast } from "sonner";
 import { confirmBankBatch,previewBankBatch } from "./bank-batch.functions";
+import { ErpSettlementEvidencePanel,settlementEvidenceLabel } from "./erp-settlement-evidence-panel";
+import { normalizedName,type SettlementComparison } from "./erp-settlement-evidence.domain";
 import { STATEMENT_MONTH_PATTERN } from "./statement-history";
 
 const PAGE_SIZE=20;
@@ -17,11 +19,18 @@ export function BankBatchPanel({companyId,initialMonth,onClose,onOpenBank}:{comp
   const [page,setPage]=useState(0);
   const [selected,setSelected]=useState<Set<string>>(new Set());
   const [confirmed,setConfirmed]=useState(false);
+  const [search,setSearch]=useState(""),[account,setAccount]=useState(""),[comparisonOnly,setComparisonOnly]=useState(false);
+  const [comparison,setComparison]=useState<SettlementComparison[]>([]);
   const query=useQuery({queryKey:["bank-batch",companyId,month??"latest"],queryFn:()=>preview({data:{companyId,month}}),staleTime:0,refetchOnWindowFocus:false});
   const data=query.data;
-  useEffect(()=>{setSelected(new Set());setConfirmed(false);setPage(0);},[data,month]);
-  const rows=useMemo(()=>data?.rows.filter(r=>r.state===tab)??[],[data,tab]);
-  const ready=useMemo(()=>data?.rows.filter(r=>r.state==="ready")??[],[data]);
+  useEffect(()=>{setSelected(new Set());setConfirmed(false);setPage(0);setComparison([]);setComparisonOnly(false);setSearch("");setAccount("");},[data,month,companyId]); 
+  useEffect(()=>{setPage(0);setSelected(new Set());setConfirmed(false);},[search,account,comparisonOnly,tab,comparison]);
+  useEffect(()=>{if(!comparison.length)setComparisonOnly(false);},[comparison]);
+  const comparisonByEntry=useMemo(()=>new Map(comparison.flatMap(r=>r.entryId?[[r.entryId,r] as const]:[])),[comparison]);
+  const accounts=useMemo(()=>Array.from(new Map(data?.rows.map(r=>[r.accountId,r.accountName])??[]).entries()).sort((a,b)=>a[1].localeCompare(b[1])),[data]);
+  const filtered=useMemo(()=>data?.rows.filter(r=>(!account||r.accountId===account)&&(!comparisonOnly||comparisonByEntry.has(r.entryId))&&(!search||normalizedName([r.description,r.transactionDescription,r.partyName,r.erpParty,r.erpDocument,r.bankReference,r.erpCode,r.accountName,r.date,formatBRL(Math.abs(r.amountCents))].join(" ")).includes(normalizedName(search))))??[],[data,account,comparisonOnly,comparisonByEntry,search]);
+  const rows=filtered.filter(r=>r.state===tab);
+  const ready=filtered.filter(r=>r.state==="ready");
   const approved=data?.rows.filter(r=>selected.has(r.entryId))??[];
   const pages=Math.max(1,Math.ceil(rows.length/PAGE_SIZE));
   const mutation=useMutation({
@@ -52,9 +61,20 @@ export function BankBatchPanel({companyId,initialMonth,onClose,onOpenBank}:{comp
           {[["Movimentos no mês",data.counts.total],["Conciliados",data.counts.matched],["Sugestões fortes",data.counts.ready],["Identificação pendente",data.counts.review],["Ambíguos",data.counts.ambiguous],["Sem correspondência",data.counts.unmatched],["Créditos, taxas e especiais",data.counts.special],["Ignorados",data.counts.ignored]].map(([label,n])=><div key={label} className="rounded-lg border p-3"><div className="text-xs text-muted-foreground">{label}</div><div className="text-xl font-semibold tabular-nums">{n}</div></div>)}
         </div>
         <p className="text-xs text-muted-foreground">Créditos, taxas, repasses, split e Vloz permanecem nos conciliadores específicos. Casos sem identificação forte exigem marcar individualmente após conferir o favorecido; coincidência de valor e data não é prova de pagamento.</p>
+        <div className="rounded-lg border p-3 space-y-1">
+          <div className="font-medium text-sm">Histórico AGNE recuperado</div>
+          <p className="text-sm">{data.erpContext.recovered} de {data.erpContext.eligible} títulos · {data.erpContext.withParty} com favorecido · {data.erpContext.withDocument} com documento ERP{data.erpContext.conflicts>0?` · ${data.erpContext.conflicts} conflitantes`:""}</p>
+          <p className="text-xs text-muted-foreground">Referências recuperadas dos arquivos já importados. Identificação do ERP, isoladamente, não comprova saída bancária.</p>
+        </div>
+        <ErpSettlementEvidencePanel key={companyId+":"+data.month+":"+query.dataUpdatedAt} month={data.month} candidates={data.rows} onResult={setComparison} disabled={disabled}/>
+        <div className="flex flex-wrap gap-2 items-end">
+          <label className="space-y-1 text-xs flex-1 min-w-[220px]">Pesquisar extrato, favorecido ou documento<Input placeholder="Nome, referência, valor ou data" value={search} onChange={e=>setSearch(e.target.value)} disabled={disabled}/></label>
+          <label className="space-y-1 text-xs">Conta<select className="block rounded-md border bg-background p-2 text-sm" value={account} onChange={e=>setAccount(e.target.value)} disabled={disabled}><option value="">Todas as contas</option>{accounts.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
+          {comparison.length>0&&<label className="flex gap-2 items-center text-xs p-2"><input type="checkbox" checked={comparisonOnly} onChange={e=>setComparisonOnly(e.target.checked)} disabled={disabled}/>Só analisados pelo relatório</label>}
+        </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant={tab==="ready"?"default":"outline"} onClick={()=>{setTab("ready");setPage(0);}}>Sugestões fortes ({data.counts.ready})</Button>
-          <Button size="sm" variant={tab==="review"?"default":"outline"} onClick={()=>{setTab("review");setPage(0);}}>Revisão individual ({data.counts.review})</Button>
+          <Button size="sm" variant={tab==="ready"?"default":"outline"} onClick={()=>{setTab("ready");setPage(0);}}>Sugestões fortes ({ready.length})</Button>
+          <Button size="sm" variant={tab==="review"?"default":"outline"} onClick={()=>{setTab("review");setPage(0);}}>Revisão individual ({filtered.filter(r=>r.state==="review").length})</Button>
         </div>
         {tab==="ready"&&<div className="flex flex-wrap gap-2 items-center"><Button size="sm" variant="outline" disabled={disabled||!ready.length} onClick={()=>{setSelected(new Set(ready.slice(0,100).map(r=>r.entryId)));setConfirmed(false);}}>Selecionar até 100 sugestões</Button><Button size="sm" variant="ghost" disabled={disabled||!selected.size} onClick={()=>{setSelected(new Set());setConfirmed(false);}}>Limpar seleção</Button></div>}
         {tab==="review"&&<p className="text-sm text-amber-500">Confira cada favorecido com o comprovante ou o ERP antes de marcar. Não há seleção automática nesta aba.</p>}
@@ -62,9 +82,9 @@ export function BankBatchPanel({companyId,initialMonth,onClose,onOpenBank}:{comp
           <table className="w-full text-sm"><thead className="bg-muted/50 text-left text-xs text-muted-foreground"><tr><th className="p-3">Marcar</th><th className="p-3">Extrato</th><th className="p-3 text-right">Valor</th><th className="p-3">Lançamento existente</th><th className="p-3">Evidência</th><th className="p-3">Conferir</th></tr></thead>
           <tbody>{rows.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE).map(r=><tr key={r.entryId} className="border-t">
             <td className="p-3"><input type="checkbox" aria-label={`${tab==="review"?"Conferi individualmente":"Selecionar"} ${r.description}`} checked={selected.has(r.entryId)} disabled={disabled||(!selected.has(r.entryId)&&selected.size>=100)} onChange={e=>toggle(r.entryId,e.target.checked)}/></td>
-            <td className="p-3"><div className="font-medium">{r.description}</div><div className="text-xs text-muted-foreground">{r.date.split("-").reverse().join("/")} · {r.accountName}</div></td>
-            <td className="p-3 text-right whitespace-nowrap tabular-nums">{formatBRL(Math.abs(r.amountCents))}</td><td className="p-3">{r.transactionDescription}{r.partyName&&<div className="text-xs text-muted-foreground">{r.partyName}</div>}</td>
-            <td className="p-3 text-xs">{r.evidence??"Somente data e valor"}</td>
+            <td className="p-3"><div className="font-medium">{r.description}</div><div className="text-xs text-muted-foreground">{r.date.split("-").reverse().join("/")} · {r.accountName}</div>{r.bankReference&&<div className="text-xs text-muted-foreground">Ref. banco: {r.bankReference}</div>}</td>
+            <td className="p-3 text-right whitespace-nowrap tabular-nums">{formatBRL(Math.abs(r.amountCents))}</td><td className="p-3">{r.transactionDescription}{r.partyName&&<div className="text-xs text-muted-foreground">Cadastro: {r.partyName}</div>}{r.erpParty&&<div className="text-xs text-muted-foreground">Histórico AGNE: {r.erpParty}</div>}{r.erpDocument&&<div className="text-xs text-muted-foreground">Documento ERP: {r.erpDocument}</div>}{r.erpCode&&<div className="text-xs text-muted-foreground">Código ERP: {r.erpCode}</div>}<div className="text-xs text-muted-foreground">Baixa: {r.paymentDate.split("-").reverse().join("/")}</div>{r.erpConflict&&<div className="text-xs text-amber-500">Histórico conflitante</div>}</td>
+            <td className="p-3 text-xs">{r.evidence??"Somente data e valor"}{comparisonByEntry.has(r.entryId)&&<div className="mt-1 text-amber-500">Relatório: {settlementEvidenceLabel(comparisonByEntry.get(r.entryId)!.status)}<div>{[...comparisonByEntry.get(r.entryId)!.matches,...comparisonByEntry.get(r.entryId)!.conflicts.map(c=>"Diverge: "+c)].join(" · ")}</div></div>}</td>
             <td className="p-3"><Button size="sm" variant="ghost" disabled={mutation.isPending} onClick={()=>onOpenBank(r.accountId,r.importId)}>Abrir extrato</Button></td>
           </tr>)}</tbody></table></div>}
         {pages>1&&<div className="flex items-center justify-between"><Button size="sm" variant="outline" disabled={page===0} onClick={()=>setPage(p=>p-1)}>Anterior</Button><span className="text-xs text-muted-foreground">Página {page+1} de {pages}</span><Button size="sm" variant="outline" disabled={page+1>=pages} onClick={()=>setPage(p=>p+1)}>Próxima</Button></div>}

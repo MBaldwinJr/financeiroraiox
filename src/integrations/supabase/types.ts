@@ -1033,6 +1033,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      preview_erp_batch_context: { Args: { p_company_id: string; p_month: string }; Returns: Json }
       preview_bank_statement_batch: { Args: { p_company_id: string; p_month: string }; Returns: Json }
       confirm_bank_statement_batch: { Args: { p_company_id: string; p_month: string; p_pairs: Json }; Returns: number }
       accept_link_invitation: { Args: { _token_hash: string }; Returns: string }
