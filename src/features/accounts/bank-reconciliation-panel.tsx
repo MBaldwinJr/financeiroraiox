@@ -51,6 +51,7 @@ interface Props {
 
 type Entry = {
   assetTransfer?: boolean;
+  acquirerConfirmed?:string|null;
   id: string;
   posted_at: string;
   description: string;
@@ -273,9 +274,9 @@ export function BankReconciliationPanel({ companyId, account, onClose, initialIm
   const entries = (entriesQ.data ?? []) as Entry[];
   const categories = categoriesQ.data ?? [];
   const feeRows = entries.filter((entry) => entry.fee_type || entry.fee_amount_cents > 0);
-  const matchedCount = entries.filter((entry) => entry.reconciliation_status === "matched").length;
+  const matchedCount = entries.filter((entry) => entry.reconciliation_status === "matched"||!!entry.acquirerConfirmed).length;
   const ignoredCount = entries.filter((entry) => entry.reconciliation_status === "ignored").length;
-  const unmatchedCount = entries.filter((entry) => entry.reconciliation_status === "unmatched").length;
+  const unmatchedCount = entries.filter((entry) => entry.reconciliation_status === "unmatched"&&!entry.acquirerConfirmed).length;
   const totalFeesCents = feeRows.reduce((sum, entry) => sum + (entry.fee_amount_cents > 0 ? entry.fee_amount_cents : Math.abs(entry.amount_cents)), 0);
   const creditsCents = entries.reduce((sum, entry) => sum + Math.max(0, entry.amount_cents), 0);
   const debitsCents = entries.reduce((sum, entry) => sum + Math.max(0, -entry.amount_cents), 0);
@@ -293,8 +294,8 @@ export function BankReconciliationPanel({ companyId, account, onClose, initialIm
   }, [feeRows]);
 
   const visibleEntries = entries.filter((entry) => {
-    if (filter === "unmatched") return entry.reconciliation_status === "unmatched" && !entry.fee_type;
-    if (filter === "matched") return entry.reconciliation_status === "matched";
+    if (filter === "unmatched") return entry.reconciliation_status === "unmatched" && !entry.acquirerConfirmed && !entry.fee_type;
+    if (filter === "matched") return entry.reconciliation_status === "matched"||!!entry.acquirerConfirmed;
     if (filter === "fees") return !!entry.fee_type || entry.fee_amount_cents > 0;
     if (filter === "ignored") return entry.reconciliation_status === "ignored";
     return true;
@@ -497,14 +498,14 @@ export function BankReconciliationPanel({ companyId, account, onClose, initialIm
                             </td>
                             <td className={"p-2 text-right numeric whitespace-nowrap " + (entry.amount_cents > 0 ? "text-emerald-500" : "text-destructive")}>{signedBRL(entry.amount_cents)}</td>
                             <td className="p-2">
-                              {entry.reconciliation_status === "matched"
+                              {entry.acquirerConfirmed ? <Badge className="bg-emerald-600">Adquirente confirmado</Badge> : entry.reconciliation_status === "matched"
                                 ? <Badge className="bg-emerald-600"><CheckCircle2 className="mr-1 h-3 w-3" /> Conciliado</Badge>
                                 : entry.reconciliation_status === "ignored"
                                   ? <Badge variant="secondary">Ignorado</Badge>
                                   : <Badge variant="outline">Pendente</Badge>}
                             </td>
                             <td className="p-2 min-w-[260px]">
-                              {entry.reconciliation_status === "matched" ? (
+                              {entry.acquirerConfirmed ? <span className="text-muted-foreground">{entry.acquirerConfirmed} · evidência confirmada. Revogue em “Créditos bancários” se necessário.</span> : entry.reconciliation_status === "matched" ? (
                                 <Button size="sm" variant="outline" onClick={() => unmatchMut.mutate(entry.id)} disabled={unmatchMut.isPending}>
                                   <Unlink className="mr-1 h-3 w-3" /> Desvincular
                                 </Button>

@@ -15,6 +15,8 @@ import {
   parseAcquirerReport,
   reconcileAcquirers,
   reconcileBankDeposits,
+  summarizeAcquirerFees,
+  cieloSettlementBreakdown,
   suggestSupplierTitles,
   type Report,
 } from "./acquirer-reconciliation.domain";
@@ -25,6 +27,8 @@ import {
   loadBankEvidence,
   loadSupplierTitles,
 } from "./acquirer-reconciliation.functions";
+
+import {AcquirerBankAudit} from "./acquirer-bank-audit";
 
 const names: Record<string, string> = {
   pagbank: "PagBank",
@@ -146,37 +150,8 @@ export function AcquirerReconciliationPanel({
       ),
     [reports, titleQ.data],
   );
-  const fees = useMemo(() => {
-    const sums = new Map<
-      string,
-      { gross: number; fees: number; net: number; adjustments: number }
-    >();
-    const add = (key: string, g: number, f: number, n: number, adj = 0) => {
-      const s = sums.get(key) ?? { gross: 0, fees: 0, net: 0, adjustments: 0 };
-      s.gross += g;
-      s.fees += f;
-      s.net += n;
-      s.adjustments += adj;
-      sums.set(key, s);
-    };
-    for (const r of audit.sales) {
-      const sale =
-        /VENDA|BANRIC|CART[AÃ]O|PARC[E ]|VOUCHER|A VISTA|PRE-DAT/i.test(
-          r.category,
-        ) &&
-        r.gross > 0 &&
-        !/CANCELAMENTO|AJUSTE|GRAVAME|ALUGUEL/i.test(r.category);
-      add(r.provider, sale ? r.gross : 0, r.fees, r.net, sale ? 0 : r.net);
-    }
-    for (const r of audit.pg)
-      add(
-        r.hasSplit ? "PagBank Votoran" : "PagBank",
-        r.gross,
-        r.fees,
-        r.released,
-      );
-    return [...sums.entries()];
-  }, [audit]);
+  const fees = useMemo(()=>summarizeAcquirerFees(audit),[audit]);
+  const cielo = useMemo(()=>cieloSettlementBreakdown(audit),[audit]);
 
   async function readFiles(files: FileList | null) {
     if (!files?.length) return;
@@ -461,7 +436,7 @@ export function AcquirerReconciliationPanel({
               </TabsList>
               <TabsContent value="fees" className="space-y-3">
                 <p className="text-xs text-muted-foreground">
-                  Base de vendas positiva separada de gravames e ajustes.
+                  Base de vendas positiva separada de gravames, alugueis, estornos e ajustes. As taxas dos ajustes ficam fora da taxa efetiva de vendas.
                   Valores de recebíveis e vendas podem pertencer a competências
                   diferentes; taxa contratada é informativa.
                 </p>
@@ -473,6 +448,7 @@ export function AcquirerReconciliationPanel({
                         <th>Base bruta</th>
                         <th>Taxas</th>
                         <th>Taxa efetiva</th>
+                        <th>Taxas de ajustes</th>
                         <th>Contratada %</th>
                         <th>Diferença estimada</th>
                       </tr>
@@ -498,6 +474,7 @@ export function AcquirerReconciliationPanel({
                                 ? ((s.fees / s.gross) * 100).toFixed(2) + "%"
                                 : "—"}
                             </td>
+                            <td>{money(s.adjustmentFees)}</td>
                             <td>
                               <Input
                                 className="w-24"
@@ -525,6 +502,7 @@ export function AcquirerReconciliationPanel({
                     </tbody>
                   </table>
                 </div>
+                {fees.some(([,s])=>Object.keys(s.feeBreakdown).length>0)&&<div className="grid gap-2 sm:grid-cols-2">{fees.filter(([,s])=>Object.keys(s.feeBreakdown).length>0).map(([provider,s])=><div className="rounded-lg border p-3" key={provider}><p className="font-medium">{provider} — componentes das taxas</p>{Object.entries(s.feeBreakdown).map(([label,value])=><div key={label} className="flex justify-between gap-2 text-sm"><span>{label}</span><span>{money(value)}</span></div>)}</div>)}</div>}
                 <Button
                   variant="outline"
                   size="sm"
@@ -534,6 +512,7 @@ export function AcquirerReconciliationPanel({
                         adquirente: provider,
                         bruto_centavos: s.gross,
                         taxas_centavos: s.fees,
+                        taxas_ajustes_centavos:s.adjustmentFees,
                         liquido_centavos: s.net,
                         ajustes_centavos: s.adjustments,
                       })),
@@ -795,96 +774,20 @@ export function AcquirerReconciliationPanel({
                 </Button>
               </TabsContent>
               <TabsContent value="bank" className="space-y-3">
-                <p className="text-xs text-muted-foreground">
-                  Sugestões de crédito por data, valor e adquirente nos extratos
-                  bancários já importados. A confirmação de cada liquidação e
-                  taxas permanece no módulo bancário. Não soma repasses como
-                  novas vendas.
-                </p>
-                {bankQ.isLoading && <p>Carregando extratos bancários…</p>}
-                {bankQ.isError && (
-                  <p className="text-sm text-destructive">
-                    Não foi possível carregar os extratos. Nenhuma pendência
-                    abaixo representa confirmação de falta de pagamento.
-                  </p>
-                )}
-                {bankQ.isSuccess && (
-                  <div className="rounded-md border p-3 text-sm">
-                    <p className="font-medium">
-                      {(bankQ.data ?? []).length} conta(s) com movimentações
-                      importadas no período
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      {(bankQ.data ?? []).length
-                        ? "As sugestões utilizam somente os extratos disponíveis. Importe todas as contas de recebimento antes de concluir que um repasse não foi recebido."
-                        : "Nenhum extrato bancário disponível para cruzamento. Importe as contas de recebimento."}
-                    </p>
-                    {!!bankQ.data?.length && (
-                      <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
-                        {bankQ.data.map((b) => (
-                          <li key={b.bank}>
-                            {b.bank}: {b.rows.length} movimentações
-                          </li>
-                        ))}
-                      </ul>
-                    )}
+                {audit.sales.some(r=>r.provider==="cielo")&&<div className="rounded-lg border p-3 space-y-2">
+                  <p className="font-medium">Cielo — composição dos recebimentos</p>
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    <Metric label="Cartões líquidos antes do gravame" value={money(cielo.sales)}/>
+                    <Metric label="Débitos de gravame" value={money(cielo.gravameDebit)}/>
+                    <Metric label="Ajustes de cartões" value={money(cielo.cardAdjustments)}/>
+                    <Metric label="Crédito de gravame (fora do caixa livre)" value={money(cielo.gravameCredit)}/>
+                    <Metric label="Cartões — líquido aguardado no banco" value={money(cielo.expectedCard)}/>
+                    <Metric label="PIX individuais — conferir" value={money(cielo.pix)}/>
                   </div>
-                )}
-                <div className="grid gap-2 sm:grid-cols-3">
-                  <Metric
-                    label="Sugestões exatas"
-                    value={String(
-                      bankMatches.filter((m) => m.status === "sugestão exata")
-                        .length,
-                    )}
-                  />
-                  <Metric
-                    label="Pendências"
-                    value={String(
-                      bankMatches.filter((m) => m.status === "pendente").length,
-                    )}
-                  />
-                  <Metric
-                    label="Repasses próprios PagBank Votoran"
-                    value={money(
-                      audit.pg.reduce((a, r) => a + r.ownRemitted, 0),
-                    )}
-                  />
-                </div>
-                <div className="max-h-80 overflow-auto">
-                  <table className="w-full text-sm">
-                    <thead className="sticky top-0 bg-background">
-                      <tr>
-                        <th>Data</th>
-                        <th>Adquirente</th>
-                        <th>Previsto líquido</th>
-                        <th>Conta candidata</th>
-                        <th>Situação</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {bankMatches.map((m, i) => (
-                        <tr className="border-t" key={i}>
-                          <td className="p-2">{m.date}</td>
-                          <td>{names[m.provider] ?? m.provider}</td>
-                          <td>{money(m.expected)}</td>
-                          <td>{m.bank ?? "—"}</td>
-                          <td>{m.status}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    exportRows(bankMatches, "liquidacoes-adquirentes.csv")
-                  }
-                >
-                  <Download className="mr-2 h-4 w-4" />
-                  Exportar liquidações
-                </Button>
+                </div>}
+                <AcquirerBankAudit key={activePeriod+":"+activeScope} companyId={companyId} period={activePeriod} scope={activeScope}
+                  matches={bankMatches} banks={bankQ.data??[]} loading={bankQ.isLoading} error={bankQ.isError}
+                  onExport={rows=>exportRows(rows,"liquidacoes-adquirentes.csv")}/>
               </TabsContent>
               <TabsContent value="supplier" className="space-y-3">
                 {titleQ.isError && (
@@ -899,6 +802,12 @@ export function AcquirerReconciliationPanel({
                   títulos antes de dar baixa. Nenhum CMV é gerado por este
                   relatório.
                 </p>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <Metric label="Abatimentos únicos" value={String(supplierMatches.filter(c=>c.amount>0&&!c.repeated).length)}/>
+                  <Metric label="Crédito aplicado a compras" value={money(supplierMatches.filter(c=>c.amount>0&&!c.repeated).reduce((n,c)=>n+c.amount,0))}/>
+                  <Metric label="Títulos com documento candidato" value={String(supplierMatches.filter(c=>c.amount>0&&!c.repeated&&c.candidates.length===1).length)}/>
+                </div>
+                <p className="text-xs text-muted-foreground">Os abatimentos repetidos e linhas sem utilização não somam novamente. Se a NF/pedido não estiver no ERP, confira manualmente o documento e o pagamento; não crie uma saída fictícia no banco.</p>
                 <div className="max-h-80 overflow-auto">
                   <table className="w-full text-sm">
                     <thead className="sticky top-0 bg-background">

@@ -2,9 +2,11 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { fetchAllRows } from "@/lib/supabase-paginate";
-import type { Json } from "@/integrations/supabase/types";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database, Json } from "@/integrations/supabase/types";
 import {
   parseAcquirerReport,
+  reconcileBankDeposits,
   type Report,
   type SupplierTitle,
 } from "./acquirer-reconciliation.domain";
@@ -91,6 +93,7 @@ export const loadAcquirerReports = createServerFn({ method: "POST" })
       .eq("company_id", data.companyId)
       .eq("period", data.period)
       .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
       .limit(25);
     if (error) throw new Error(error.message);
     return (rows ?? []).map((r) => ({
@@ -108,35 +111,40 @@ type BankRow = {
   balance_cents: number | null;
   reference: string | null;
   bank_accounts: { name: string } | null;
+  bank_account_id: string;
+  import_id:string;
+  reconciliation_status:string;
 };
-export const loadBankEvidence = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((value: unknown) => Period.parse(value))
-  .handler(async ({ context, data }) => {
+function shiftDate(date:string, days:number){
+  return new Date(Date.parse(date)+days*86400000).toISOString().slice(0,10);
+}
+async function queryBankEvidence(client:SupabaseClient<Database>, companyId:string,start:string,periodEnd:string){
+  // Payouts credited after non-business days may appear in the following month.
+  const end=shiftDate(periodEnd,3);
     // Only completed bank statement imports belonging to the active company.
-    const { data: imports, error } = await context.supabase
+    const { data: imports, error } = await client
       .from("bank_statement_imports")
       .select("id")
-      .eq("company_id", data.companyId)
+      .eq("company_id", companyId)
       .eq("status", "imported")
-      .lte("period_start", data.end)
-      .gte("period_end", data.start);
+      .lte("period_start", end)
+      .gte("period_end", start);
     if (error) throw new Error(error.message);
     if (!imports?.length) return [] as BankLayout[];
     const rows = await fetchAllRows<BankRow>(
       (from, to) =>
-        context.supabase
+        client
           .from("bank_statement_entries")
           .select(
-            "id,posted_at,description,amount_cents,balance_cents,reference,bank_accounts(name)",
+            "id,posted_at,description,amount_cents,balance_cents,reference,bank_account_id,import_id,reconciliation_status,bank_accounts(name)",
           )
-          .eq("company_id", data.companyId)
+          .eq("company_id", companyId)
           .in(
             "import_id",
             imports.map((i) => i.id),
           )
-          .gte("posted_at", data.start)
-          .lte("posted_at", data.end)
+          .gte("posted_at", start)
+          .lte("posted_at", end)
           .order("posted_at", { ascending: true })
           .order("id", { ascending: true })
           .range(from, to) as unknown as PromiseLike<{
@@ -147,7 +155,7 @@ export const loadBankEvidence = createServerFn({ method: "POST" })
     const banks = new Map<string, BankLayout>();
     for (const r of rows) {
       const bank = r.bank_accounts?.name ?? "Conta";
-      const item = banks.get(bank) ?? {
+      const item = banks.get(r.bank_account_id) ?? {
         bank,
         rows: [],
         opening: null,
@@ -161,10 +169,66 @@ export const loadBankEvidence = createServerFn({ method: "POST" })
         balance: r.balance_cents,
         reference: r.reference,
         source: r.id,
+        reconciliationStatus:r.reconciliation_status,
+        accountId:r.bank_account_id, importId:r.import_id,
       });
-      banks.set(bank, item);
+      banks.set(r.bank_account_id, item);
     }
     return [...banks.values()];
+}
+export const loadBankEvidence = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((value: unknown) => Period.parse(value))
+  .handler(async ({context,data})=>queryBankEvidence(context.supabase,data.companyId,data.start,data.end));
+
+const LinkScope=Company.extend({
+  period:z.string().regex(/^\d{4}-\d{2}-\d{2}\/\d{4}-\d{2}-\d{2}$/),
+  scope:z.string().regex(/^\d{11}(?:\d{3})?$/),
+});
+function parsePeriod(period:string){
+  const [start,end]=period.split("/");
+  if(!Number.isFinite(Date.parse(start))||!Number.isFinite(Date.parse(end))||start>end||(Date.parse(end)-Date.parse(start))/86400000>370)throw new Error("Período inválido.");
+  return {start,end};
+}
+export const listAcquirerBankLinks=createServerFn({method:"POST"})
+  .middleware([requireSupabaseAuth])
+  .inputValidator((value:unknown)=>LinkScope.parse(value))
+  .handler(async({context,data})=>{
+    const {start,end}=parsePeriod(data.period);
+    return fetchAllRows<{id:string;bank_entry_id:string;source_key:string;scope:string;period:string;provider:string;source_date:string;expected_cents:number}>((from,to)=>context.supabase.from("acquirer_bank_links")
+      .select("id,bank_entry_id,source_key,scope,period,provider,source_date,expected_cents")
+      .eq("company_id",data.companyId).is("revoked_at",null).gte("source_date",shiftDate(start,-3)).lte("source_date",shiftDate(end,3)).order("id",{ascending:true}).range(from,to));
+  });
+export const confirmAcquirerBankLinks=createServerFn({method:"POST"})
+  .middleware([requireSupabaseAuth])
+  .inputValidator((value:unknown)=>LinkScope.extend({confirmed:z.literal(true),pairs:z.array(z.object({key:z.string().min(1).max(250),bankEntryId:z.string().uuid()})).min(1).max(100)}).parse(value))
+  .handler(async({context,data})=>{
+    const {start,end}=parsePeriod(data.period);
+    if(new Set(data.pairs.map(p=>p.key)).size!==data.pairs.length||new Set(data.pairs.map(p=>p.bankEntryId)).size!==data.pairs.length)throw new Error("Seleção duplicada.");
+    const [r,banks]=await Promise.all([
+      context.supabase.from("acquirer_reconciliation_reports").select("id,report").eq("company_id",data.companyId).eq("period",data.period).or("scope.eq."+data.scope+",scope.like."+data.scope+":%").order("created_at",{ascending:true}).order("id",{ascending:true}).limit(25),
+      queryBankEvidence(context.supabase,data.companyId,start,end),
+    ]);
+    if(r.error)throw new Error(r.error.message);
+    const reports=(r.data??[]).map(row=>row.report as unknown as Report);
+    const fresh=reconcileBankDeposits(reports,banks);
+    const rows=data.pairs.map(pair=>{
+      const m=fresh.find(x=>x.key===pair.key&&x.bankEntryId===pair.bankEntryId&&x.status==="sugestão exata"&&x.channel!=="pix");
+      if(!m)throw new Error("Evidência alterada ou insuficiente. Atualize a análise; nenhum vínculo foi gravado.");
+      return {company_id:data.companyId,bank_entry_id:pair.bankEntryId,period:data.period,scope:data.scope,source_key:pair.key,provider:m.provider,source_date:m.date,expected_cents:m.expected,created_by:context.userId};
+    }).sort((a,b)=>a.bank_entry_id.localeCompare(b.bank_entry_id));
+    const {error}=await context.supabase.from("acquirer_bank_links").insert(rows);
+    if(error)throw new Error(error.code==="23505"?"Crédito já confirmado ou utilizado. Atualize a análise.":error.message);
+    return {confirmed:rows.length};
+  });
+export const revokeAcquirerBankLink=createServerFn({method:"POST"})
+  .middleware([requireSupabaseAuth])
+  .inputValidator((value:unknown)=>Company.extend({linkId:z.string().uuid(),confirmed:z.literal(true)}).parse(value))
+  .handler(async({context,data})=>{
+    const {data:row,error}=await context.supabase.from("acquirer_bank_links")
+      .update({revoked_at:new Date().toISOString(),revoked_by:context.userId}).eq("company_id",data.companyId).eq("id",data.linkId).is("revoked_at",null).select("id").maybeSingle();
+    if(error||!row)throw new Error(error?.message??"Vínculo não encontrado ou já revogado.");
+    return {revoked:true};
   });
 
 export const loadSupplierTitles = createServerFn({ method: "POST" })
