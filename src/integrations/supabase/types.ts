@@ -14,6 +14,12 @@ export type Database = {
   }
   public: {
     Tables: {
+      acquirer_bank_links: {
+        Row: { id:string; company_id:string; bank_entry_id:string; period:string; scope:string; source_key:string; provider:string; source_date:string; expected_cents:number; created_by:string; created_at:string; revoked_at:string|null; revoked_by:string|null }
+        Insert: { id?:string; company_id:string; bank_entry_id:string; period:string; scope:string; source_key:string; provider:string; source_date:string; expected_cents:number; created_by:string; created_at?:string; revoked_at?:string|null; revoked_by?:string|null }
+        Update: { revoked_at?:string|null; revoked_by?:string|null }
+        Relationships: []
+      }
       acquirer_reconciliation_reports: {
         Row: { id: string; company_id: string; created_by: string; created_at: string; file_name: string; file_sha256: string; kind: string; scope: string; period: string; report: Json }
         Insert: { id?: string; company_id: string; created_by: string; created_at?: string; file_name: string; file_sha256: string; kind: string; scope: string; period: string; report: Json }

@@ -83,6 +83,12 @@ async function isOwnRepasse(client:SupabaseClient<Database>,companyId:string,ent
   return ownRemittanceEvidence(await ownRemittanceReports(client,companyId,entry.posted_at,entry.posted_at),entry);
 }
 
+async function assertNoAcquirerLink(client:SupabaseClient<Database>,companyId:string,entryId:string){
+  const {data,error}=await client.from("acquirer_bank_links").select("id").eq("company_id",companyId).eq("bank_entry_id",entryId).is("revoked_at",null).maybeSingle();
+  if(error)throw new Error(error.message);
+  if(data)throw new Error("Crédito confirmado em adquirentes. Revogue o vínculo de evidência antes de alterar.");
+}
+
 // Resolve account on the server within the authenticated company. The unique
 // identity index handles simultaneous uploads without overwriting initial balance.
 async function resolveStatementAccount(client: SupabaseClient<Database>, data:z.infer<typeof CreateImportSchema>){
@@ -422,10 +428,14 @@ export const listBankStatementEntries = createServerFn({ method: "POST" })
     const reserved = new Set(reservedRows.map((item) => item.matched_transaction_id).filter(Boolean) as string[]);
 
     const isOwnRemittance=ownRemittanceMatcher(await ownRemittanceReports(client,data.companyId,firstDate,lastDate));
+    const acquirerLinks=await fetchAllRows<{bank_entry_id:string;provider:string}>((from,to)=>client.from("acquirer_bank_links")
+      .select("bank_entry_id,provider").eq("company_id",data.companyId).is("revoked_at",null).gte("source_date",shiftDate(firstDate,-3)).lte("source_date",lastDate).order("id",{ascending:true}).range(from,to));
+    const confirmedAcquirers=new Map(acquirerLinks.map(l=>[l.bank_entry_id,l.provider]));
     return entries.map((entry) => ({
       ...entry,
+      acquirerConfirmed:confirmedAcquirers.get(entry.id)??null,
       assetTransfer:nonOperatingMovement(entry.description)||isOwnRemittance(entry),
-      suggestions: entry.reconciliation_status === "unmatched" && !entry.fee_type && !nonOperatingMovement(entry.description) && !isOwnRemittance(entry)
+      suggestions: entry.reconciliation_status === "unmatched" && !confirmedAcquirers.has(entry.id) && !entry.fee_type && !nonOperatingMovement(entry.description) && !isOwnRemittance(entry)
         ? findStatementMatchSuggestions(entry, transactions, reserved, 3)
         : [],
     }));
@@ -441,6 +451,7 @@ export const matchBankStatementEntry = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => MatchInput.parse(input))
   .handler(async ({ context, data }) => {
+    await assertNoAcquirerLink(context.supabase,data.companyId,data.entryId);
     const client = context.supabase;
     const { data: entry, error: entryError } = await client
       .from("bank_statement_entries")
@@ -569,6 +580,7 @@ export const matchBankStatementEntryWithFee = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ context, data }) => {
+    await assertNoAcquirerLink(context.supabase,data.companyId,data.entryId);
     const client = context.supabase;
     const { data: entry, error: entryError } = await client
       .from("bank_statement_entries")
@@ -718,6 +730,7 @@ export const createTransactionFromBankEntry = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ context, data }) => {
+    await assertNoAcquirerLink(context.supabase,data.companyId,data.entryId);
     const client = context.supabase;
     const { data: entry, error: entryError } = await client
       .from("bank_statement_entries")
@@ -795,6 +808,7 @@ export const updateBankStatementFeeBase = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ context, data }) => {
+    await assertNoAcquirerLink(context.supabase,data.companyId,data.entryId);
     const { data: entry, error: readError } = await context.supabase
       .from("bank_statement_entries")
       .select("id,fee_type")
@@ -816,6 +830,7 @@ export const ignoreBankStatementEntry = createServerFn({ method: "POST" })
     z.object({ companyId: z.string().uuid(), entryId: z.string().uuid() }).parse(input),
   )
   .handler(async ({ context, data }) => {
+    await assertNoAcquirerLink(context.supabase,data.companyId,data.entryId);
     const { error } = await context.supabase.from("bank_statement_entries").update({
       reconciliation_status: "ignored",
       matched_transaction_id: null,

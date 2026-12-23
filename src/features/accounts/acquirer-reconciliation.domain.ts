@@ -2,6 +2,7 @@ import {
   amounts,
   clean,
   iso,
+  nonOperatingMovement,
   type BankLayout,
 } from "./statement-pdf-layouts.ts";
 
@@ -601,91 +602,147 @@ export function reconcileAcquirers(reports: readonly Report[]) {
     });
   return { sales, pg, matches, balanceReports, warnings };
 }
-export function reconcileBankDeposits(
-  reports: readonly Report[],
-  banks: readonly BankLayout[],
-) {
-  // Exact amount/date and provider are merely suggestions. Never reuse a bank movement.
+export type SettlementStatus = "sugestão exata" | "revisão individual" | "ambíguo" | "pendente" | "sem crédito disponível" | "ajuste líquido" | "vínculo bancário existente";
+type SettlementUnit = {
+  key: string;
+  provider: string;
+  channel: "card" | "pix" | "remittance" | "own-remittance";
+  date: string;
+  expected: number;
+  sourceCount: number;
+  cnpj?: string;
+};
+type BankEvidenceRow = BankLayout["rows"][number] & { key: string; bank: string };
+export function reconcileBankDeposits(reports: readonly Report[], banks: readonly BankLayout[]) {
   const audit = reconcileAcquirers(reports);
-  const groups = new Map<string, number>();
+  const units = new Map<string, SettlementUnit>();
+  const add = (unit: Omit<SettlementUnit, "sourceCount">) => {
+    const previous = units.get(unit.key);
+    units.set(unit.key, { ...unit, expected: unit.expected + (previous?.expected ?? 0), sourceCount: (previous?.sourceCount ?? 0) + 1 });
+  };
+  let pixIndex = 0;
   for (const r of audit.sales) {
-    if (/^(PAGO|PREVISTO)$/i.test(r.status)) {
-      const k = r.provider + "|" + r.date;
-      groups.set(k, (groups.get(k) ?? 0) + r.net);
+    // Cielo's PIX transactions frequently reach the bank individually as customer PIX.
+    // A credit of assigned receivables (gravame) is not assumed to be spendable cash.
+    if (!/^(PAGO|PREVISTO|AJUSTE\/CANCELAMENTO)/i.test(r.status)) continue;
+    const category = clean(r.category);
+    if (r.provider === "cielo" && /^VENDA PIX/.test(category)) {
+      if (r.net > 0) add({ key: "cielo|pix|" + r.date + "|" + r.merchant + "|" + pixIndex++, provider: "Cielo PIX", channel: "pix", date: r.date, expected: r.net });
+      continue;
     }
+    if (r.provider === "cielo" && /CREDITO DE RECEBIVEIS.*GRAVAME/.test(category)) continue;
+    add({ key: r.provider + "|card|" + r.date, provider: r.provider, channel: "card", date: r.date, expected: r.net });
   }
   for (const r of audit.pg) {
-    if (r.remitted > 0) {
-      const k = "pagbank|" + r.date;
-      groups.set(k, (groups.get(k) ?? 0) + r.remitted);
+    for (const e of r.events) {
+      if (e.amount >= 0 || e.bucket !== "DISPONIVEL") continue;
+      if (e.ownRemittance === true) {
+        add({ key: "pagbank|own|" + r.scope + "|" + e.date + "|" + r.id, provider: r.hasSplit ? "PagBank Votoran (repasse)" : "PagBank (repasse próprio)", channel: "own-remittance", date: e.date, expected: -e.amount, cnpj: r.scope.split(":")[0] });
+      } else if (/LIBERACAO DE SALDO EM CONTA/.test(e.type)) {
+        add({ key: "pagbank|remittance|" + r.scope + "|" + e.date, provider: r.hasSplit ? "PagBank Votoran" : "pagbank", channel: "remittance", date: e.date, expected: -e.amount, cnpj: r.scope.split(":")[0] });
+      }
     }
   }
-  const movements = banks.flatMap((b, i) =>
-    b.rows.map((r, j) => ({ ...r, key: i + ":" + j, bank: b.bank })),
-  );
-  const used = new Set<string>();
-  const transfers = audit.pg
-    .filter((r) => r.ownRemitted > 0)
-    .map((r) => {
-      const cnpj = r.scope.split(":")[0];
-      const options = movements.filter(
-        (m) =>
-          !used.has(m.key) &&
-          m.amount === r.ownRemitted &&
-          m.date === r.date &&
-          m.description.replace(/\D/g, "").includes(cnpj),
-      );
-      if (options.length === 1) used.add(options[0].key);
-      return {
-        provider: "PagBank Votoran (repasse)",
-        date: r.date,
-        expected: r.ownRemitted,
-        bank: options.length === 1 ? options[0].bank : null,
-        status: options.length === 1 ? "sugestão exata" : "pendente",
-      };
+  const movements: BankEvidenceRow[] = banks.flatMap((b, i) => b.rows.map((r, j) => ({ ...r, key: i + ":" + j, bank: b.bank }))).filter(r => r.amount > 0);
+  const pattern = (provider: string) => provider === "banricompras" ? /BANRICOMPRAS/ : provider === "vero" ? /\bVERO\b|BANRICARD|BANRISUL CARTOES/ : /^cielo/i.test(provider) ? /\bCIELO\b/ : /PAGBANK|PAGSEGURO|PAG SEGURO/;
+  const labeledProvider = /\bCIELO\b|PAGBANK|PAGSEGURO|PAG SEGURO|\bVERO\b|BANRICOMPRAS|BANRICARD|BANRISUL CARTOES/;
+  const days = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / 86400000;
+  const values = [...units.values()].sort((a,b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key));
+  const strong = new Map<string, BankEvidenceRow[]>();
+  const strongClaims = new Map<string, number>();
+  const ownReservations = new Set<string>();
+  // Owner-document remittances outrank provider-label suggestions. Reserve every
+  // competing movement for that stronger class, even when the class is ambiguous.
+  for (const unit of [...values.filter(u=>u.channel==="own-remittance"),...values.filter(u=>u.channel!=="own-remittance")]) {
+    if (unit.expected <= 0) continue;
+    const options = movements.filter(m => {
+      if (m.amount !== unit.expected) return false;
+      const lag = days(unit.date,m.date);
+      if (unit.channel === "own-remittance") return lag === 0 && unit.cnpj?.length === 14 && m.description.replace(/\D/g,"").includes(unit.cnpj);
+      if (ownReservations.has(m.key)) return false;
+      if (lag < 0 || lag > (unit.channel === "pix" ? 0 : 3) || !pattern(unit.provider).test(clean(m.description))) return false;
+      return !nonOperatingMovement(m.description);
     });
-  return [
-    ...transfers,
-    ...[...groups].map(([key, expected]) => {
-      const [provider, date] = key.split("|");
-      const pattern =
-        provider === "banricompras"
-          ? /BANRICOMPRAS/
-          : provider === "vero"
-            ? /VERO|BANRICARD|BANRISUL CARTOES/
-            : provider === "cielo"
-              ? /CIELO/
-              : /PAGBANK|PAGSEGURO|PAG SEGURO/;
-      const candidates = movements.filter(
-        (m) =>
-          !used.has(m.key) &&
-          m.date === date &&
-          m.amount > 0 &&
-          pattern.test(clean(m.description)),
-      );
-      const exact = candidates.filter((m) => m.amount === expected);
-      const grouped =
-        expected > 0 &&
-        candidates.length > 1 &&
-        candidates.reduce((s, m) => s + m.amount, 0) === expected;
-      const selected =
-        exact.length === 1 && !grouped
-          ? exact
-          : exact.length === 0 && grouped
-            ? candidates
-            : [];
-      selected.forEach((m) => used.add(m.key));
-      return {
-        provider,
-        date,
-        expected,
-        bank: selected.length
-          ? [...new Set(selected.map((m) => m.bank))].join(", ")
-          : null,
-        status: selected.length ? "sugestão exata" : "pendente",
-      };
-    }),
-  ];
+    strong.set(unit.key, options);
+    if (unit.channel==="own-remittance") options.forEach(m=>ownReservations.add(m.key));
+    options.forEach(m => strongClaims.set(m.key,(strongClaims.get(m.key)??0)+1));
+  }
+  const weak = new Map<string, BankEvidenceRow[]>();
+  const weakClaims = new Map<string, number>();
+  for (const unit of values) {
+    if (unit.expected <= 0 || strong.get(unit.key)?.length) continue;
+    const options = movements.filter(m => {
+      if (m.amount !== unit.expected || m.date !== unit.date || strongClaims.has(m.key) || labeledProvider.test(clean(m.description))) return false;
+      if (unit.channel === "pix") return /PIX RECEBIDO|RECEBIMENTO PIX|PIX REC[. ]|CREDITO PIX/.test(clean(m.description)) && !nonOperatingMovement(m.description);
+      // A credit with the same owner's document but no acquirer identity can be
+      // a different interbank transfer. Show it only for individual review.
+      if (unit.channel === "remittance") return unit.cnpj?.length === 14 && m.description.replace(/\D/g,"").includes(unit.cnpj);
+      return false;
+    });
+    weak.set(unit.key,options);
+    options.forEach(m=>weakClaims.set(m.key,(weakClaims.get(m.key)??0)+1));
+  }
+  return values.map(unit => {
+    const s = strong.get(unit.key)??[], w = weak.get(unit.key)??[];
+    const exact = s.length===1 && strongClaims.get(s[0].key)===1;
+    const review = !s.length && w.length===1 && weakClaims.get(w[0].key)===1;
+    const hit = exact?s[0]:review?w[0]:null;
+    let status: SettlementStatus = unit.expected===0?"sem crédito disponível":unit.expected<0?"ajuste líquido":exact?"sugestão exata":review?"revisão individual":s.length||w.length?"ambíguo":"pendente";
+    if (hit?.reconciliationStatus && hit.reconciliationStatus !== "unmatched") status = "vínculo bancário existente";
+    return {
+      ...unit,
+      bank: hit?.bank??null,
+      bankDate: hit?.date??null,
+      bankAmount: hit?.amount??null,
+      bankDescription: hit?.description??null,
+      bankEntryId: hit?.source??null,
+      candidateCount: s.length || w.length,
+      status,
+      evidence: exact ? (unit.channel === "own-remittance" ? "Documento do titular, data e valor" : "Adquirente, valor e data (até 3 dias corridos)") : review ? "Somente data e valor; confira o comprovante" : null,
+    };
+  });
+}
+
+/** Fee base excludes movements unrelated to sales; do not classify gravame as a fee. */
+export function summarizeAcquirerFees(audit: ReturnType<typeof reconcileAcquirers>) {
+  const sums = new Map<string,{gross:number; fees:number; adjustments:number; adjustmentFees:number; net:number; feeBreakdown:Record<string,number>}>();
+  const add=(key:string,gross:number,fees:number,net:number,adjustments:number,adjustmentFees:number,breakdown:Record<string,number>={})=>{
+    const s=sums.get(key)??{gross:0,fees:0,adjustments:0,adjustmentFees:0,net:0,feeBreakdown:{}};
+    s.gross+=gross;s.fees+=fees;s.net+=net;s.adjustments+=adjustments;s.adjustmentFees+=adjustmentFees;
+    for(const [k,v] of Object.entries(breakdown))s.feeBreakdown[k]=(s.feeBreakdown[k]??0)+v;
+    sums.set(key,s);
+  };
+  for(const r of audit.sales){
+    const category=clean(r.category);
+    const sale=r.gross>0 && !/CANCELAMENTO|AJUSTE|GRAVAME|ALUGUEL|ESTORNO/.test(category)
+      && (r.provider==="banricompras"||r.provider==="vero"||/^VENDA/.test(category));
+    const provider=r.provider==="cielo"&&/^VENDA PIX/.test(category)?"Cielo PIX":r.provider;
+    add(provider,sale?r.gross:0,sale?r.fees:0,r.net,sale?0:r.net,sale?0:r.fees);
+  }
+  for(const r of audit.pg){
+    const provider=r.hasSplit?"PagBank Votoran":"PagBank";
+    const breakdown:Record<string,number>={};
+    for(const e of r.events){
+      const label=/TAXA DE INTERMEDIACAO/.test(e.type)?"Intermediação":/TAXA DE PARCELAMENTO/.test(e.type)?"Parcelamento":/TAXA DE ANTECIPACAO/.test(e.type)?"Antecipação":/TAXA DE SERVICO DE/.test(e.type)?"Serviço":null;
+      if(label)breakdown[label]=(breakdown[label]??0)-e.amount;
+    }
+    const sale=r.gross>0&&!r.reversed;
+    add(provider,sale?r.gross:0,sale?r.fees:0,r.released,sale?0:r.released,sale?0:r.fees,sale?breakdown:{});
+  }
+  return [...sums.entries()];
+}
+
+export function cieloSettlementBreakdown(audit: ReturnType<typeof reconcileAcquirers>) {
+  let sales=0,pix=0,gravameDebit=0,gravameCredit=0,cardAdjustments=0;
+  for(const r of audit.sales.filter(r=>r.provider==="cielo")){
+    const c=clean(r.category);
+    if(/^VENDA PIX/.test(c))pix+=r.net;
+    else if(/DEBITO DE RECEBIVEIS.*GRAVAME/.test(c))gravameDebit+=r.net;
+    else if(/CREDITO DE RECEBIVEIS.*GRAVAME/.test(c))gravameCredit+=r.net;
+    else if(/^VENDA/.test(c))sales+=r.net;
+    else cardAdjustments+=r.net;
+  }
+  return {sales,pix,gravameDebit,gravameCredit,cardAdjustments,expectedCard:sales+gravameDebit+cardAdjustments};
 }
 
 export type SupplierTitle = {
@@ -704,7 +761,7 @@ export function suggestSupplierTitles(
   return credits
     .filter((c) => c.kind === "use")
     .map((c) => {
-      const candidates = titles.filter((t) => {
+      const candidates = (c.repeated||c.amount<=0?[]:titles).filter((t) => {
         if (
           !/VOTORANTIM|VOTORAN/.test(
             clean((t.supplier ?? "") + " " + t.description),
@@ -715,7 +772,9 @@ export function suggestSupplierTitles(
           (t.description + " " + (t.notes ?? "")).match(
             /\b\d{9,10}(?:-\d)?\b/g,
           ) ?? [];
-        return refs.some((ref) => ref === c.invoice || ref === c.order);
+        // Only complete document identifiers, not truncated/suffix-only numbers.
+        const identifiers=[c.invoice,c.order].filter(Boolean).map(ref=>ref.replace(/\D/g,""));
+        return t.amount>=c.amount && refs.some(ref=>identifiers.includes(ref.replace(/\D/g,"")));
       });
       return {
         ...c,
@@ -741,11 +800,13 @@ export function ownRemittanceMatcher(reports: readonly Report[]) {
     const cnpj = r.scope.split(":")[0];
     if (cnpj.length !== 14) continue;
     for (const t of auditPagbank(r)) {
-      if (t.ownRemitted <= 0) continue;
-      const key = t.date + "|" + t.ownRemitted;
-      const identifiers = keys.get(key) ?? new Set<string>();
-      identifiers.add(cnpj);
-      keys.set(key, identifiers);
+      const byDate=new Map<string,number>();
+      for(const e of t.events)if(e.ownRemittance===true&&e.bucket==="DISPONIVEL"&&e.amount<0)byDate.set(e.date,(byDate.get(e.date)??0)-e.amount);
+      for(const [date,amount] of byDate){
+        const key=date+"|"+amount;
+        const identifiers=keys.get(key)??new Set<string>();
+        identifiers.add(cnpj);keys.set(key,identifiers);
+      }
     }
   }
   return (entry: {

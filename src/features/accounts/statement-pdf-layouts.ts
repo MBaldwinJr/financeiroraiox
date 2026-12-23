@@ -28,6 +28,9 @@ export type LayoutRow = {
   balance: number | null;
   reference: string | null;
   source: string;
+  reconciliationStatus?: string;
+  accountId?: string;
+  importId?: string;
 };
 export type BankLayout = {
   bank: string;

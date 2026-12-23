@@ -142,7 +142,7 @@ test("repasse próprio: somente sugestão exata; movimento não é reutilizado",
   assert.equal(
     d.reconcileBankDeposits([pg], [{ ...b, rows: [...b.rows, ...b.rows] }])[0]
       .status,
-    "pendente",
+    "ambíguo",
   );
 });
 test("Cielo consolidado e individual não podem ser somados duas vezes", async () => {
@@ -249,4 +249,59 @@ test("Vloz localiza quebras entre saldos e discrepâncias internas sem gerar aju
   assert.equal(invalid.inconsistentRows.length, 1);
   assert.equal(invalid.difference, -3);
   assert.equal(invalid.unexplainedDifference, 0);
+});
+
+test("Cielo card settlement subtracts debit gravame, excludes credit gravame and separates individual PIX", async()=>{
+  const [,d]=await modules;
+  const row=(category,net)=>({...sale,category,net,bank:net,gross:net,fees:0,status:"Pago"});
+  const cielo=report("cielo",{rows:[row("Venda débito",10000),row("Débito de recebíveis dados como garantia (gravame)",-7500),row("Crédito de recebíveis dados como garantia (gravame)",7500),row("Venda Pix QR Code",833)]});
+  const bank={bank:"Banco Teste",opening:null,closing:null,warnings:[],rows:[
+    {date:"2026-01-07",amount:2500,description:"PIX RECEBIDO — CIELO",source:"card",balance:null,reference:null},
+    {date:"2026-01-05",amount:833,description:"RECEBIMENTO PIX CLIENTE",source:"pix",balance:null,reference:null},
+  ]};
+  const matches=d.reconcileBankDeposits([cielo],[bank]);
+  const card=matches.find(m=>m.channel==="card"),pix=matches.find(m=>m.channel==="pix");
+  assert.equal(card.expected,2500); assert.equal(card.bankDate,"2026-01-07"); assert.equal(card.status,"sugestão exata");
+  assert.equal(pix.status,"revisão individual"); assert.equal(pix.bankEntryId,"pix");
+  assert.deepEqual(d.cieloSettlementBreakdown(d.reconcileAcquirers([cielo])),{sales:10000,pix:833,gravameDebit:-7500,gravameCredit:7500,cardAdjustments:0,expectedCard:2500});
+  const amb=d.reconcileBankDeposits([cielo],[{...bank,rows:[...bank.rows,{...bank.rows[0],source:"duplicate"}]}]).find(m=>m.channel==="card");
+  assert.equal(amb.status,"ambíguo");
+  const existing=d.reconcileBankDeposits([cielo],[{...bank,rows:bank.rows.map(r=>({...r,reconciliationStatus:"matched"}))}]).find(m=>m.channel==="card");
+  assert.equal(existing.status,"vínculo bancário existente");
+});
+test("a single bank PIX cannot be claimed by two equal reported PIX; weak evidence is never exact",async()=>{
+  const [,d]=await modules;
+  const row={...sale,category:"Venda Pix QR Code",net:9750,status:"Pago"};
+  const bank={bank:"Banco Teste",opening:null,closing:null,warnings:[],rows:[{date:row.date,amount:row.net,description:"RECEBIMENTO PIX",source:"one",balance:null,reference:null}]};
+  const m=d.reconcileBankDeposits([report("cielo",{rows:[row,{...row,source:"another"}]})],[bank]);
+  assert.equal(m.length,2);assert.ok(m.every(x=>x.status==="ambíguo"&&x.bankEntryId===null));
+});
+test("PagBank matching uses the actual remittance event date instead of the sale release date",async()=>{
+  const [,d]=await modules;
+  const pg=report("pagbank",{events:[event("PAGAMENTO LIBERADO","DISPONIVEL",10000),{...event("LIBERACAO DE SALDO EM CONTA","DISPONIVEL",-10000),date:"2026-01-08"}]});
+  const b={bank:"Banco Teste",opening:null,closing:null,warnings:[],rows:[{date:"2026-01-08",amount:10000,description:"PAGBANK",source:"deposit",balance:null,reference:null}]};
+  const r=d.reconcileBankDeposits([pg],[b])[0];assert.equal(r.date,"2026-01-08");assert.equal(r.status,"sugestão exata");
+});
+test("fee rates exclude gravame and adjustments and include uncategorized Vero sale rows",async()=>{
+  const [,d]=await modules;
+  const rows=[{...sale,category:"Venda crédito",gross:10000,fees:200,net:9800,status:"Pago"},{...sale,category:"Crédito de recebíveis dados como garantia (gravame)",gross:5000,fees:0,net:5000,status:"Pago"},{...sale,category:"Cancelamento de venda",gross:-1000,fees:-20,net:-980,status:"Pago"}];
+  const a=d.reconcileAcquirers([report("cielo",{rows}),report("banricompras",{rows:[{...sale,category:"",gross:5000,fees:100,net:4900,status:"previsto"}]})]);
+  const summary=new Map(d.summarizeAcquirerFees(a));
+  assert.equal(summary.get("cielo").gross,10000);assert.equal(summary.get("cielo").fees,200);assert.equal(summary.get("cielo").adjustmentFees,-20);
+  assert.equal(summary.get("banricompras").gross,5000);
+});
+test("acquirer evidence has RLS, reversible history, uniqueness and posting guards",()=>{
+  const sql=fs.readFileSync(path.join(__dirname,"../supabase/migrations/20261223110000_acquirer_bank_links.sql"),"utf8");
+  assert.match(sql,/enable row level security/);
+  assert.match(sql,/create unique index acquirer_bank_links_active_entry[\s\S]*?where revoked_at is null/);
+  assert.match(sql,/create unique index acquirer_bank_links_active_source/);
+  assert.match(sql,/grant update\(revoked_at,revoked_by\)/);
+  assert.match(sql,/migration_stage\.can_write\(company_id\)/);
+  assert.match(sql,/for update of b/);
+  assert.match(sql,/before insert on public\.transactions/);
+  assert.doesNotMatch(sql,/security definer|insert into public\.transactions/i);
+  const f=fs.readFileSync(path.join(__dirname,"../src/features/accounts/acquirer-reconciliation.functions.ts"),"utf8");
+  assert.match(f,/confirmed:z.literal\(true\)/);
+  assert.match(f,/status==="sugestão exata"&&x.channel!=="pix"/);
+  assert.match(f,/\.insert\(rows\)/);
 });
