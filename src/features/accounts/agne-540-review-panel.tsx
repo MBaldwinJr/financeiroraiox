@@ -4,21 +4,23 @@ import {Input} from "@/components/ui/input";
 import {formatBRL} from "@/lib/money";
 import {agneBankLabels,compareAgne540,type AgneReport,type AgneBankReview,type AgneBankStatus,type ReportDebit} from "./agne-540.domain";
 import {normalizedName,type CandidateForEvidence,type SettlementComparison} from "./erp-settlement-evidence.domain";
+import type {GroupReport} from "./grouped-payments.domain";
 import {closeCsvCell} from "./monthly-reconciliation.domain";
 
 const dateLabel=(d:string)=>d.split("-").reverse().join("/");
 const moneyDelta=(n:number)=>n>0?"+"+formatBRL(n):formatBRL(n);
 const pageSize=20;
-export function Agne540ReviewPanel({report,debits,candidates,onResult,onOpenBank,disabled}:{report:AgneReport;debits:ReportDebit[];candidates:CandidateForEvidence[];onResult:(v:SettlementComparison[])=>void;onOpenBank:(accountId:string,importId:string)=>void;disabled:boolean}){
+export function Agne540ReviewPanel({report,debits,candidates,onResult,onGroupedReport,onOpenBank,disabled}:{report:AgneReport;debits:ReportDebit[];candidates:CandidateForEvidence[];onResult:(v:SettlementComparison[])=>void;onGroupedReport:(report:GroupReport|null)=>void;onOpenBank:(accountId:string,importId:string)=>void;disabled:boolean}){
  const [account,setAccount]=useState(""),[confirmed,setConfirmed]=useState(false),[result,setResult]=useState<AgneBankReview[]|null>(null);
  const [status,setStatus]=useState<AgneBankStatus|"">(""),[adjustments,setAdjustments]=useState(false),[search,setSearch]=useState(""),[page,setPage]=useState(0);
  const accounts=useMemo(()=>Array.from(new Map(debits.map(r=>[r.accountId,r.accountName])).entries()).sort((a,b)=>a[1].localeCompare(b[1])),[debits]);
- function reset(){setConfirmed(false);setResult(null);setPage(0);setSearch("");setStatus("");setAdjustments(false);onResult([]);}
+ function reset(){setConfirmed(false);setResult(null);setPage(0);setSearch("");setStatus("");setAdjustments(false);onResult([]);onGroupedReport(null);}
  function analyze(){
   if(!confirmed||disabled)return;
   const r=compareAgne540(report,debits,candidates,account||null);
   setResult(r);setPage(0);setStatus("");setSearch("");setAdjustments(false);
   onResult(r.flatMap(x=>x.evidence?[x.evidence]:[]));
+  onGroupedReport({titles:report.titles.filter(t=>t.amount>0),accountId:account||null});
  }
  const filtered=useMemo(()=>result?.filter(r=>(!status||r.status===status)&&(!adjustments||r.title.gross!==r.title.amount)&&(!search||normalizedName([r.title.party,r.title.supplierCode,r.title.sequence,r.title.document,r.title.installment,r.title.date,formatBRL(r.title.amount),r.bank?.accountName,r.bank?.description].join(" ")).includes(normalizedName(search))))??[],[result,status,adjustments,search]);
  const pages=Math.max(1,Math.ceil(filtered.length/pageSize));

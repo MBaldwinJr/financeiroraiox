@@ -63,6 +63,7 @@ type Entry = {
   fee_base_amount_cents: number | null;
   expected_rate_bps: number | null;
   reconciliation_status: string;
+  grouped_transaction_count: number;
   matched_transaction_id: string | null;
   match_confidence: number | null;
   suggestions: {
@@ -152,6 +153,9 @@ export function BankReconciliationPanel({ companyId, account, onClose, initialIm
     void qc.invalidateQueries({ queryKey: ["bank-statement-imports", companyId, account.id] });
     void qc.invalidateQueries({ queryKey: ["bank-statement-entries", companyId, account.id] });
     void qc.invalidateQueries({ queryKey: ["transactions", companyId] });
+    void qc.invalidateQueries({ queryKey: ["bank-batch", companyId] });
+    void qc.invalidateQueries({ queryKey: ["monthly-reconciliation", companyId] });
+    void qc.invalidateQueries({ queryKey: ["grouped-bank-payment", companyId] });
   };
 
   const importMut = useMutation({
@@ -499,15 +503,15 @@ export function BankReconciliationPanel({ companyId, account, onClose, initialIm
                             <td className={"p-2 text-right numeric whitespace-nowrap " + (entry.amount_cents > 0 ? "text-emerald-500" : "text-destructive")}>{signedBRL(entry.amount_cents)}</td>
                             <td className="p-2">
                               {entry.acquirerConfirmed ? <Badge className="bg-emerald-600">Adquirente confirmado</Badge> : entry.reconciliation_status === "matched"
-                                ? <Badge className="bg-emerald-600"><CheckCircle2 className="mr-1 h-3 w-3" /> Conciliado</Badge>
+                                ? <Badge className="bg-emerald-600"><CheckCircle2 className="mr-1 h-3 w-3" /> {entry.grouped_transaction_count>0?`Grupo · ${entry.grouped_transaction_count} títulos`:"Conciliado"}</Badge>
                                 : entry.reconciliation_status === "ignored"
                                   ? <Badge variant="secondary">Ignorado</Badge>
                                   : <Badge variant="outline">Pendente</Badge>}
                             </td>
                             <td className="p-2 min-w-[260px]">
                               {entry.acquirerConfirmed ? <span className="text-muted-foreground">{entry.acquirerConfirmed} · evidência confirmada. Revogue em “Créditos bancários” se necessário.</span> : entry.reconciliation_status === "matched" ? (
-                                <Button size="sm" variant="outline" onClick={() => unmatchMut.mutate(entry.id)} disabled={unmatchMut.isPending}>
-                                  <Unlink className="mr-1 h-3 w-3" /> Desvincular
+                                <Button size="sm" variant="outline" onClick={() => {if(entry.grouped_transaction_count>0&&!window.confirm("Desfazer o grupo inteiro e voltar o débito e todos os títulos à conciliação?"))return;unmatchMut.mutate(entry.id);}} disabled={unmatchMut.isPending}>
+                                  <Unlink className="mr-1 h-3 w-3" /> {entry.grouped_transaction_count>0?"Desfazer grupo":"Desvincular"}
                                 </Button>
                               ) : entry.reconciliation_status === "ignored" ? (
                                 <span className="text-muted-foreground">Não entra na conciliação.</span>

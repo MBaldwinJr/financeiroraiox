@@ -9,6 +9,8 @@ import { toast } from "sonner";
 import { confirmBankBatch,previewBankBatch } from "./bank-batch.functions";
 import { ErpSettlementEvidencePanel,settlementEvidenceLabel } from "./erp-settlement-evidence-panel";
 import { normalizedName,type SettlementComparison } from "./erp-settlement-evidence.domain";
+import { GroupedPaymentsPanel } from "./grouped-payments-panel";
+import type { GroupReport } from "./grouped-payments.domain";
 import { STATEMENT_MONTH_PATTERN } from "./statement-history";
 
 const PAGE_SIZE=20;
@@ -21,8 +23,11 @@ export function BankBatchPanel({companyId,initialMonth,onClose,onOpenBank}:{comp
   const [confirmed,setConfirmed]=useState(false);
   const [search,setSearch]=useState(""),[account,setAccount]=useState(""),[comparisonOnly,setComparisonOnly]=useState(false);
   const [comparison,setComparison]=useState<SettlementComparison[]>([]);
+  const [groupReport,setGroupReport]=useState<GroupReport|null>(null);
+
   const query=useQuery({queryKey:["bank-batch",companyId,month??"latest"],queryFn:()=>preview({data:{companyId,month}}),staleTime:0,refetchOnWindowFocus:false});
   const data=query.data;
+  useEffect(()=>setGroupReport(null),[companyId,data?.month]);
   useEffect(()=>{setSelected(new Set());setConfirmed(false);setPage(0);setComparison([]);setComparisonOnly(false);setSearch("");setAccount("");},[data,month,companyId]); 
   useEffect(()=>{setPage(0);setSelected(new Set());setConfirmed(false);},[search,account,comparisonOnly,tab,comparison]);
   useEffect(()=>{if(!comparison.length)setComparisonOnly(false);},[comparison]);
@@ -38,7 +43,7 @@ export function BankBatchPanel({companyId,initialMonth,onClose,onOpenBank}:{comp
     onSuccess:async result=>{
       toast.success(`${result.matched} movimentações conciliadas. Nenhum lançamento foi criado.`);
       setSelected(new Set()); setConfirmed(false);
-      await Promise.all(["bank-batch","bank-accounts","bank-statement-imports","bank-statement-entries","transactions","acquirer-bank-evidence"].map(k=>qc.invalidateQueries({queryKey:[k,companyId]})));
+      await Promise.all(["bank-batch","bank-accounts","bank-statement-imports","bank-statement-entries","transactions","acquirer-bank-evidence","monthly-reconciliation","grouped-bank-payment"].map(k=>qc.invalidateQueries({queryKey:[k,companyId]})));
     },
     onError:e=>{toast.error(e.message);setSelected(new Set());setConfirmed(false);void query.refetch();}
   });
@@ -66,7 +71,8 @@ export function BankBatchPanel({companyId,initialMonth,onClose,onOpenBank}:{comp
           <p className="text-sm">{data.erpContext.recovered} de {data.erpContext.eligible} títulos · {data.erpContext.withParty} com favorecido · {data.erpContext.withDocument} com documento ERP{data.erpContext.conflicts>0?` · ${data.erpContext.conflicts} conflitantes`:""}</p>
           <p className="text-xs text-muted-foreground">Referências recuperadas dos arquivos já importados. Identificação do ERP, isoladamente, não comprova saída bancária.</p>
         </div>
-        <ErpSettlementEvidencePanel key={companyId+":"+data.month+":"+query.dataUpdatedAt} month={data.month} candidates={data.rows} debits={data.debits} onOpenBank={onOpenBank} onResult={setComparison} disabled={disabled}/>
+        <ErpSettlementEvidencePanel key={companyId+":"+data.month+":"+query.dataUpdatedAt} month={data.month} candidates={data.rows} debits={data.debits} onOpenBank={onOpenBank} onResult={setComparison} onGroupedReport={setGroupReport} disabled={disabled}/>
+        <GroupedPaymentsPanel key={companyId+":"+data.month} companyId={companyId} debits={data.debits} history={data.groupHistory} report={groupReport} disabled={disabled} onOpenBank={onOpenBank}/>
         <div className="flex flex-wrap gap-2 items-end">
           <label className="space-y-1 text-xs flex-1 min-w-[220px]">Pesquisar extrato, favorecido ou documento<Input placeholder="Nome, referência, valor ou data" value={search} onChange={e=>setSearch(e.target.value)} disabled={disabled}/></label>
           <label className="space-y-1 text-xs">Conta<select className="block rounded-md border bg-background p-2 text-sm" value={account} onChange={e=>setAccount(e.target.value)} disabled={disabled}><option value="">Todas as contas</option>{accounts.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>

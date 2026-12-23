@@ -4,7 +4,7 @@ import {statementMonthBounds} from "./statement-history.ts";
 
 export type CloseAccount={id:string;name:string;type:string};
 export type CloseImport={id:string;bank_account_id:string;period_start:string|null;period_end:string|null;opening_balance_cents:number|null;closing_balance_cents:number|null;entries_count:number;duplicate_count:number;credit_total_cents:number;debit_total_cents:number;status:string};
-export type CloseEntry={id:string;import_id:string;bank_account_id:string;posted_at:string;description:string;amount_cents:number;balance_cents:number|null;reference:string|null;reconciliation_status:string;matched_transaction_id:string|null;fee_transaction_id:string|null;fee_type:string|null};
+export type CloseEntry={id:string;import_id:string;bank_account_id:string;posted_at:string;description:string;amount_cents:number;balance_cents:number|null;reference:string|null;reconciliation_status:string;grouped_transaction_count?:number;matched_transaction_id:string|null;fee_transaction_id:string|null;fee_type:string|null};
 export type CloseReport={id:string;report:Report};
 export type CloseReportMeta={kind:Report["kind"];period:string};
 export type CloseBankLink={bank_entry_id:string;source_key:string;period:string;scope:string;provider:string;source_date:string;expected_cents:number};
@@ -46,7 +46,7 @@ export function summarizeBankMonth(args:{month:string;accounts:readonly CloseAcc
       if(posted||e.reconciliation_status!=="unmatched"||e.matched_transaction_id||e.fee_transaction_id||link.expected_cents!==e.amount_cents||e.amount_cents<=0)return "conflict";
       return "evidence";
     }
-    if(posted)return (e.matched_transaction_id||e.fee_transaction_id)?"matched":"conflict";
+    if(posted)return (e.matched_transaction_id||e.fee_transaction_id||(e.grouped_transaction_count??0)>=2)?"matched":"conflict";
     if(e.reconciliation_status==="ignored"&&!e.matched_transaction_id&&!e.fee_transaction_id)return "ignored";
     if(e.reconciliation_status!=="unmatched"||e.matched_transaction_id||e.fee_transaction_id)return "conflict";
     return "pending";

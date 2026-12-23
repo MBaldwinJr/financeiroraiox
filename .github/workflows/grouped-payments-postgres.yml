@@ -1,0 +1,40 @@
+name: Grouped bank payments PostgreSQL
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  grouped-payments:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGPASSWORD: fixture
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install actual reconciliation migrations on disposable PostgreSQL
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -h localhost -U postgres -d fixture \
+            -f tests/postgres/grouped-payments-fixture.sql \
+            -f supabase/migrations/20261221141500_bank_statement_reconciliation.sql \
+            -f supabase/migrations/20261221160000_bank_statement_source_immutability.sql \
+            -f supabase/migrations/20261223110000_acquirer_bank_links.sql \
+            -f supabase/migrations/20261223204727_grouped_bank_payments.sql
+      - name: Verify atomic confirmation, conflict rejection, authorization, release and history
+        run: psql -X -v ON_ERROR_STOP=1 -h localhost -U postgres -d fixture -f tests/postgres/grouped-payments-integration.sql

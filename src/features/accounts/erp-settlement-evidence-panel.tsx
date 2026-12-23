@@ -4,6 +4,7 @@ import {Input} from "@/components/ui/input";
 import {formatBRL} from "@/lib/money";
 import {FIELD_LABELS,decodeSettlementCsv,compareSettlementEvidence,parseSettlementGrid,suggestFieldMap,validFieldMap,type CandidateForEvidence,type FieldMap,type SettlementField,type SettlementComparison,type EvidenceState} from "./erp-settlement-evidence.domain";
 import {Agne540ReviewPanel} from "./agne-540-review-panel";
+import type {GroupReport} from "./grouped-payments.domain";
 import type {AgneReport,ReportDebit} from "./agne-540.domain";
 import {closeCsvCell} from "./monthly-reconciliation.domain";
 
@@ -12,7 +13,7 @@ export const settlementEvidenceLabel=(state:EvidenceState)=>labels[state];
 const selectClass="w-full rounded-md border bg-background px-2 py-2 text-sm";
 type Sheet={name:string;grid:unknown[][]};
 
-export function ErpSettlementEvidencePanel({month,candidates,debits,onOpenBank,onResult,disabled}:{month:string;candidates:CandidateForEvidence[];debits:ReportDebit[];onOpenBank:(accountId:string,importId:string)=>void;onResult:(rows:SettlementComparison[])=>void;disabled:boolean}){
+export function ErpSettlementEvidencePanel({month,candidates,debits,onOpenBank,onResult,onGroupedReport,disabled}:{month:string;candidates:CandidateForEvidence[];debits:ReportDebit[];onOpenBank:(accountId:string,importId:string)=>void;onResult:(rows:SettlementComparison[])=>void;onGroupedReport:(report:GroupReport|null)=>void;disabled:boolean}){
   const [agne,setAgne]=useState<AgneReport|null>(null);
   const [sheets,setSheets]=useState<Sheet[]>([]),[filename,setFilename]=useState(""),[sheet,setSheet]=useState(0),[header,setHeader]=useState(1);
   const [map,setMap]=useState<FieldMap>(suggestFieldMap([])),[account,setAccount]=useState(""),[confirmed,setConfirmed]=useState(false);
@@ -22,7 +23,7 @@ export function ErpSettlementEvidencePanel({month,candidates,debits,onOpenBank,o
   const accounts=useMemo(()=>Array.from(new Map(candidates.map(c=>[c.accountId,c.accountName])).entries()).sort((a,b)=>a[1].localeCompare(b[1])),[candidates]);
   const mapped=validFieldMap(map,headers.length);
   const parsed=useMemo(()=>mapped?parseSettlementGrid(grid.slice(header),map,month,header+1):{valid:[],invalid:[]},[grid,header,map,month,mapped]);
-  function clear(){setConfirmed(false);setAnalyzed(false);setResults([]);setPage(0);onResult([]);}
+  function clear(){setConfirmed(false);setAnalyzed(false);setResults([]);setPage(0);onResult([]);onGroupedReport(null);}
   function selectSheet(next:number,head=1){setSheet(next);setHeader(head);setMap(suggestFieldMap(sheets[next]?.grid[head-1]??[]));clear();}
   async function readFile(file:File|undefined){
     clear();setError("");setSheets([]);setAgne(null);setFilename("");setAccount("");
@@ -48,7 +49,7 @@ export function ErpSettlementEvidencePanel({month,candidates,debits,onOpenBank,o
   function analyze(){
     if(!confirmed||!mapped||!parsed.valid.length||disabled)return;
     const next=compareSettlementEvidence(parsed.valid,candidates,account||null);
-    setResults(next);setAnalyzed(true);setPage(0);onResult(next);
+    setResults(next);setAnalyzed(true);setPage(0);onResult(next);onGroupedReport({titles:parsed.valid,accountId:account||null});
   }
   function exportReview(){
     const byId=new Map(candidates.map(c=>[c.entryId,c]));
@@ -69,7 +70,7 @@ export function ErpSettlementEvidencePanel({month,candidates,debits,onOpenBank,o
       <Input type="file" accept=".pdf,.csv,.xls,.xlsx" disabled={disabled||loading} onChange={e=>{void readFile(e.target.files?.[0]);e.target.value="";}}/>
       {loading&&<p className="text-sm">Lendo arquivo…</p>}
       {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
-      {agne&&<><p className="text-xs text-muted-foreground break-all">{filename}</p><Agne540ReviewPanel report={agne} debits={debits} candidates={candidates} onResult={onResult} onOpenBank={onOpenBank} disabled={disabled}/></>}
+      {agne&&<><p className="text-xs text-muted-foreground break-all">{filename}</p><Agne540ReviewPanel report={agne} debits={debits} candidates={candidates} onResult={onResult} onGroupedReport={onGroupedReport} onOpenBank={onOpenBank} disabled={disabled}/></>}
       {!!sheets.length&&<>
         <p className="text-xs text-muted-foreground break-all">{filename}</p>
         <div className="grid gap-3 sm:grid-cols-3">
@@ -82,7 +83,7 @@ export function ErpSettlementEvidencePanel({month,candidates,debits,onOpenBank,o
         {mapped&&<><p className="text-xs text-muted-foreground">{parsed.valid.length} baixas válidas no mês · {parsed.invalid.length} linhas ignoradas (veja os motivos após analisar).</p>
           {parsed.valid.length>0&&<div className="overflow-x-auto rounded border"><table className="w-full text-xs"><thead><tr>{["Linha","Data da baixa","Valor pago","Fornecedor","Documento ERP","CPF/CNPJ","Referência bancária"].map(x=><th key={x} className="p-2 text-left">{x}</th>)}</tr></thead><tbody>{parsed.valid.slice(0,3).map(r=><tr key={r.line} className="border-t">{[r.line,r.date,formatBRL(r.amount),r.party||"—",r.document||"—",r.taxId?"••••"+r.taxId.slice(-4):"—",r.bankReference||"—"].map((v,i)=><td key={i} className="p-2">{v}</td>)}</tr>)}</tbody></table></div>}
         </>}
-        <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={confirmed} disabled={disabled||!mapped} onChange={e=>{setConfirmed(e.target.checked);if(!e.target.checked){setAnalyzed(false);setResults([]);onResult([]);}}}/>Conferi o tipo de relatório, o mês, a conta e o significado das colunas. Os valores correspondem a pagamentos efetivos de fornecedores.</label>
+        <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={confirmed} disabled={disabled||!mapped} onChange={e=>{setConfirmed(e.target.checked);if(!e.target.checked){setAnalyzed(false);setResults([]);onResult([]);onGroupedReport(null);}}}/>Conferi o tipo de relatório, o mês, a conta e o significado das colunas. Os valores correspondem a pagamentos efetivos de fornecedores.</label>
         <Button size="sm" disabled={disabled||!confirmed||!mapped||!parsed.valid.length} onClick={analyze}>Analisar baixas</Button>
         {analyzed&&<div className="space-y-2 rounded-lg border p-3">
           <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">{counts.map(([name,n])=><div key={name} className="rounded border p-2"><div className="text-xs text-muted-foreground">{name}</div><div className="font-semibold">{n}</div></div>)}</div>

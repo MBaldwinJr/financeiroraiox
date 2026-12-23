@@ -341,6 +341,7 @@ interface StatementEntryRow {
   fee_base_amount_cents: number | null;
   expected_rate_bps: number | null;
   reconciliation_status: string;
+  grouped_transaction_count: number;
   matched_transaction_id: string | null;
   match_confidence: number | null;
   match_method: string | null;
@@ -384,7 +385,7 @@ export const listBankStatementEntries = createServerFn({ method: "POST" })
 
     const entries = await fetchAllRows<StatementEntryRow>((from, to) =>
       client.from("bank_statement_entries")
-        .select("id,import_id,bank_account_id,posted_at,description,amount_cents,external_id,reference,balance_cents,fee_type,fee_provider,fee_amount_cents,fee_transaction_id,fee_base_amount_cents,expected_rate_bps,reconciliation_status,matched_transaction_id,match_confidence,match_method,matched_at")
+        .select("id,import_id,bank_account_id,posted_at,description,amount_cents,external_id,reference,balance_cents,fee_type,fee_provider,fee_amount_cents,fee_transaction_id,fee_base_amount_cents,expected_rate_bps,reconciliation_status,grouped_transaction_count,matched_transaction_id,match_confidence,match_method,matched_at")
         .eq("company_id", data.companyId)
         .eq("bank_account_id", data.bankAccountId)
         .eq("import_id", data.importId)
@@ -426,6 +427,9 @@ export const listBankStatementEntries = createServerFn({ method: "POST" })
         }>,
     );
     const reserved = new Set(reservedRows.map((item) => item.matched_transaction_id).filter(Boolean) as string[]);
+    const groupReservations = await fetchAllRows<{transaction_id:string}>((from,to)=>client.from("bank_statement_group_links")
+      .select("transaction_id").eq("company_id",data.companyId).is("revoked_at",null).order("id",{ascending:true}).range(from,to));
+    for(const link of groupReservations) reserved.add(link.transaction_id);
 
     const isOwnRemittance=ownRemittanceMatcher(await ownRemittanceReports(client,data.companyId,firstDate,lastDate));
     const acquirerLinks=await fetchAllRows<{bank_entry_id:string;provider:string}>((from,to)=>client.from("acquirer_bank_links")
@@ -520,11 +524,17 @@ export const unmatchBankStatementEntry = createServerFn({ method: "POST" })
     const client = context.supabase;
     const { data: entry, error: readError } = await client
       .from("bank_statement_entries")
-      .select("id,amount_cents,fee_transaction_id")
+      .select("id,amount_cents,fee_transaction_id,grouped_transaction_count")
       .eq("id", data.entryId)
       .eq("company_id", data.companyId)
       .single();
     if (readError || !entry) throw new Error("Movimentação do extrato não encontrada.");
+
+    if(entry.grouped_transaction_count>0){
+      const {error}=await client.rpc("revoke_grouped_bank_payment",{p_company_id:data.companyId,p_entry_id:data.entryId});
+      if(error)throw new Error(error.message);
+      return {unmatched:true};
+    }
 
     if (entry.fee_transaction_id) {
       const { error: feeDeleteError } = await client.from("transactions").update({
@@ -734,13 +744,14 @@ export const createTransactionFromBankEntry = createServerFn({ method: "POST" })
     const client = context.supabase;
     const { data: entry, error: entryError } = await client
       .from("bank_statement_entries")
-      .select("id,company_id,bank_account_id,posted_at,description,amount_cents,fee_type,reconciliation_status,matched_transaction_id")
+      .select("id,company_id,bank_account_id,posted_at,description,amount_cents,fee_type,reconciliation_status,matched_transaction_id,grouped_transaction_count")
       .eq("id", data.entryId)
       .eq("company_id", data.companyId)
       .single();
     if (entryError || !entry) throw new Error("Movimentação do extrato não encontrada.");
     if (nonOperatingMovement(entry.description) || await isOwnRepasse(client,data.companyId,entry)) throw new Error("Movimentação patrimonial: não crie receita/despesa. Confira e trate como transferência/ativo.");
     if (entry.amount_cents>0 && /cielo|pagbank|pag seguro|pagseguro|vero|banricompras|banricard|votoran/.test(normalize(entry.description))) throw new Error("Liquidação de adquirente: vincule à receita existente para evitar duplicidade.");
+    if(entry.grouped_transaction_count>0)throw new Error("Movimentação já conciliada em grupo.");
     if (entry.matched_transaction_id) return { transactionId: entry.matched_transaction_id, alreadyCreated: true };
 
     const kind = entry.amount_cents > 0 ? "revenue" : "expense";

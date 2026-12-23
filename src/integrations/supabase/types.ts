@@ -194,6 +194,7 @@ export type Database = {
           fee_transaction_id: string | null
           fee_type: string | null
           fingerprint: string
+          grouped_transaction_count: number
           id: string
           import_id: string
           match_confidence: number | null
@@ -221,6 +222,7 @@ export type Database = {
           fee_transaction_id?: string | null
           fee_type?: string | null
           fingerprint: string
+          grouped_transaction_count?: number
           id?: string
           import_id: string
           match_confidence?: number | null
@@ -248,6 +250,7 @@ export type Database = {
           fee_transaction_id?: string | null
           fee_type?: string | null
           fingerprint?: string
+          grouped_transaction_count?: number
           id?: string
           import_id?: string
           match_confidence?: number | null
@@ -297,6 +300,25 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      bank_statement_group_links: {
+        Row: {
+          id: string
+          group_id: string
+          company_id: string
+          entry_id: string
+          transaction_id: string
+          amount_cents: number
+          previous_bank_account_id: string | null
+          review_note: string
+          confirmed_at: string
+          confirmed_by: string
+          revoked_at: string | null
+          revoked_by: string | null
+        }
+        Insert: never
+        Update: never
+        Relationships: []
       }
       categories: {
         Row: {
@@ -1033,6 +1055,9 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      preview_grouped_bank_payment: { Args: { p_company_id: string; p_entry_id: string }; Returns: Json }
+      confirm_grouped_bank_payment: { Args: { p_company_id: string; p_entry_id: string; p_transaction_ids: string[]; p_review_note: string }; Returns: number }
+      revoke_grouped_bank_payment: { Args: { p_company_id: string; p_entry_id: string }; Returns: number }
       preview_erp_batch_context: { Args: { p_company_id: string; p_month: string }; Returns: Json }
       preview_bank_statement_batch: { Args: { p_company_id: string; p_month: string }; Returns: Json }
       confirm_bank_statement_batch: { Args: { p_company_id: string; p_month: string; p_pairs: Json }; Returns: number }

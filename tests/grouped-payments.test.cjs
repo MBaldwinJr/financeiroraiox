@@ -1,0 +1,40 @@
+const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs");
+const domain=import("../src/features/accounts/grouped-payments.domain.ts");
+const t=(id,amount,party="Fornecedor Modelo")=>({id,amount,party,description:id,paidDate:"2026-11-09",note:null});
+test("grouped payments detect exact pairs, triples and a multi-title same-supplier group without auto-selection",async()=>{
+ const {suggestGroupedPayments,groupedSelection}=await domain;
+ const rows=[t("a",100),t("b",200),t("c",300),t("d",400,"Outro"),t("e",100,"Outro")];
+ const r=suggestGroupedPayments(rows,600);
+ assert.ok(r.options.some(x=>x.ids.length===3&&x.ids.includes("a")&&x.ids.includes("b")&&x.ids.includes("c")));
+ assert.ok(r.options.some(x=>x.ids.length===2&&x.ids.includes("b")&&x.ids.includes("d")));
+ assert.ok(r.options.every(x=>x.sum===600));
+ assert.equal(groupedSelection(rows,new Set(["a","b","c"]),600).exact,true);
+ assert.equal(groupedSelection(rows,new Set(["a","b"]),600).exact,false);
+ assert.equal(groupedSelection(rows,new Set(["a","b","c","missing"]),600).exact,false);
+ assert.equal(groupedSelection([t("a",600)],new Set(["a"]),600).exact,false);
+ assert.ok(suggestGroupedPayments([t("a",1),t("b",2),t("c",3),t("d",4)],10).options.some(x=>x.ids.length===4));
+});
+test("report corroborates only unique matching document, party, date and net amount within account",async()=>{
+ const {matchGroupedReport}=await domain;
+ const rows=[t("a",100),t("b",200)];
+ const h=[{transactionId:"a",partyName:"Fornecedor Modelo",document:"0001",conflict:false},{transactionId:"b",partyName:"Fornecedor Modelo",document:"0002",conflict:false}];
+ const title=(line,amount,document)=>({line,amount,document,date:"2026-11-09",party:"Fornecedor Modelo",taxId:"",bankReference:""});
+ const report={titles:[title(1,100,"0001"),title(2,200,"0002")],accountId:"bank"};
+ assert.equal(matchGroupedReport(rows,h,report,"bank").size,2);
+ assert.equal(matchGroupedReport(rows,h,report,"other").size,0);
+ assert.equal(matchGroupedReport(rows,h,{...report,titles:[...report.titles,title(3,100,"0001")]},"bank").has("a"),false);
+ assert.equal(matchGroupedReport(rows,[{...h[0],conflict:true},h[1]],report,"bank").has("a"),false);
+ assert.equal(matchGroupedReport(rows,h,{...report,titles:[title(1,100,"1")]},"bank").size,0);
+});
+test("existing bank flow and monthly closing know grouped matches and SQL is fail-closed",()=>{
+ const s=fs.readFileSync("supabase/migrations/20261223204727_grouped_bank_payments.sql","utf8");
+ const close=fs.readFileSync("src/features/accounts/monthly-reconciliation.domain.ts","utf8");
+ assert.match(s,/create unique index bank_statement_group_active_transaction/);
+ assert.match(s,/actual<>n or total<>-e.amount_cents/);
+ assert.match(s,/for update/);
+ assert.match(s,/revoke all on public.bank_statement_group_links from public,anon,authenticated/);
+ assert.match(s,/grant select on public.bank_statement_group_links to authenticated/);
+ assert.match(s,/migration_stage.can_write\(p_company_id\)/);
+ assert.doesNotMatch(s,/insert into public.transactions/i);
+ assert.match(close,/grouped_transaction_count/);
+});
