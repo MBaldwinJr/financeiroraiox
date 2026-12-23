@@ -27,8 +27,10 @@ import {
   HandCoins,
   Package,
   AlertTriangle,
+  Menu,
+  Database,
 } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
 
@@ -54,50 +56,76 @@ import { useCompanyStore } from "@/stores/company-store";
 import { supabase } from "@/integrations/supabase/client";
 import { listMyCompanies, createCompany } from "@/features/companies/companies.functions";
 import { cn } from "@/lib/utils";
-import { useState } from "react";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 
-const NAV_MAIN = [
-  { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { to: "/dre", label: "DRE", icon: FileBarChart },
-  { to: "/dre-auditoria", label: "Auditoria DRE", icon: AlertTriangle },
-  { to: "/fluxo-caixa", label: "Fluxo de Caixa", icon: Waves },
-  { to: "/receitas", label: "Receitas", icon: TrendingUp },
-  { to: "/despesas", label: "Despesas", icon: TrendingDown },
-  { to: "/centros-custos", label: "Centros de Custos", icon: Layers },
-  { to: "/contas", label: "Contas Bancárias", icon: Wallet },
-  { to: "/metas", label: "Metas", icon: Target },
-  { to: "/relatorios", label: "Relatórios", icon: FileText },
-  { to: "/analises", label: "Análises", icon: Activity },
-  { to: "/comercial", label: "Performance Comercial", icon: HandCoins },
-  { to: "/estoque", label: "Estoque", icon: Package },
-  { to: "/ia", label: "IA Financeira", icon: Sparkles },
-  { to: "/configuracoes", label: "Configurações", icon: Settings },
-] as const;
+type NavItem = { to: string; label: string; icon: typeof ChartLine };
+type NavGroup = { id: string; label: string; icon: typeof ChartLine; items: readonly NavItem[] };
 
-const NAV_OPS = [
-  { to: "/raio-x", label: "Raio-X Financeiro", icon: GaugeIcon },
-  { to: "/lancamentos", label: "Lançamentos", icon: ListChecks },
-  { to: "/vendas", label: "Vendas (PDF)", icon: HandCoins },
-  { to: "/cadastros", label: "Cadastros", icon: BookOpen },
-  { to: "/importar", label: "Importar Planilha", icon: Upload },
-  { to: "/importar-erp", label: "Importar PDF ERP", icon: FileText },
-  { to: "/importar-vendas", label: "Importar Vendas (PDF)", icon: Upload },
-  { to: "/mapeamentos-erp", label: "Mapeamentos ERP", icon: BookOpen },
-  { to: "/reconciliacao", label: "Reconciliação", icon: Scale },
-] as const;
+const DASHBOARD = { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard };
+const SETTINGS = { to: "/configuracoes", label: "Configurações", icon: Settings };
+const NAV_GROUPS: readonly NavGroup[] = [
+  {
+    id: "financeiro", label: "Gestão financeira", icon: FileBarChart, items: [
+      { to: "/dre", label: "DRE", icon: FileBarChart },
+      { to: "/dre-auditoria", label: "Auditoria DRE", icon: AlertTriangle },
+      { to: "/fluxo-caixa", label: "Fluxo de Caixa", icon: Waves },
+      { to: "/receitas", label: "Receitas", icon: TrendingUp },
+      { to: "/despesas", label: "Despesas", icon: TrendingDown },
+      { to: "/lancamentos", label: "Lançamentos", icon: ListChecks },
+      { to: "/centros-custos", label: "Centros de Custos", icon: Layers },
+    ],
+  },
+  {
+    id: "tesouraria", label: "Tesouraria e conciliação", icon: Wallet, items: [
+      { to: "/contas", label: "Contas Bancárias", icon: Wallet },
+      { to: "/reconciliacao", label: "Reconciliação", icon: Scale },
+    ],
+  },
+  {
+    id: "indicadores", label: "Indicadores e análises", icon: Activity, items: [
+      { to: "/raio-x", label: "Raio-X Financeiro", icon: GaugeIcon },
+      { to: "/metas", label: "Metas", icon: Target },
+      { to: "/relatorios", label: "Relatórios", icon: FileText },
+      { to: "/analises", label: "Análises", icon: Activity },
+      { to: "/ia", label: "IA Financeira", icon: Sparkles },
+    ],
+  },
+  {
+    id: "comercial", label: "Comercial e estoque", icon: HandCoins, items: [
+      { to: "/comercial", label: "Performance Comercial", icon: HandCoins },
+      { to: "/vendas", label: "Vendas (PDF)", icon: FileText },
+      { to: "/estoque", label: "Estoque", icon: Package },
+    ],
+  },
+  {
+    id: "dados", label: "Dados e integrações", icon: Database, items: [
+      { to: "/cadastros", label: "Cadastros", icon: BookOpen },
+      { to: "/importar", label: "Importar Planilha", icon: Upload },
+      { to: "/importar-erp", label: "Importar PDF ERP", icon: FileText },
+      { to: "/importar-vendas", label: "Importar Vendas (PDF)", icon: Upload },
+      { to: "/mapeamentos-erp", label: "Mapeamentos ERP", icon: BookOpen },
+    ],
+  },
+];
 
+function isActive(path: string, to: string) {
+  return path === to || path.startsWith(to + "/");
+}
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const path = useRouterState({ select: (s) => s.location.pathname });
   return (
     <div className="flex min-h-screen w-full bg-background">
-      <Sidebar />
-      <main className="ml-64 flex-1">
-        <Topbar />
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-60 flex-col border-r border-sidebar-border bg-sidebar lg:flex">
+        <Sidebar path={path} />
+      </aside>
+      <main className="min-w-0 flex-1 lg:ml-60">
+        <Topbar path={path} />
         <motion.div
-          initial={{ opacity: 0, y: 8 }}
+          initial={{ opacity: 0, y: 4 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.25 }}
-          className="px-6 py-6 lg:px-8"
+          transition={{ duration: 0.18 }}
+          className="min-w-0 px-4 py-4 sm:px-6 lg:py-5 xl:px-8"
         >
           {children}
         </motion.div>
@@ -106,88 +134,115 @@ export function AppShell({ children }: { children: ReactNode }) {
   );
 }
 
-function Sidebar() {
-  const path = useRouterState({ select: (s) => s.location.pathname });
+function Sidebar({ path, onNavigate }: { path: string; onNavigate?: () => void }) {
+  const activeGroup = NAV_GROUPS.find((group) => group.items.some((item) => isActive(path, item.to)))?.id;
+  const [expanded, setExpanded] = useState<string | undefined>(activeGroup);
+  const id = useId();
+  useEffect(() => setExpanded(activeGroup), [path, activeGroup]);
+
   return (
-    <aside className="fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-sidebar-border bg-sidebar">
-      <div className="flex h-16 items-center gap-2 px-5">
-        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+    <>
+      <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-sidebar-border px-4">
+        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
           <ChartLine className="h-5 w-5" />
         </div>
         <div>
           <p className="text-sm font-bold leading-tight">Finance Vision</p>
-          <p className="text-xs text-muted-foreground">Pro</p>
+          <p className="text-[11px] text-muted-foreground">Pro</p>
         </div>
       </div>
-
-      <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 py-2">
-        <NavSection title="Principal" items={NAV_MAIN} path={path} />
-        <div className="my-3 h-px bg-sidebar-border" />
-        <NavSection title="Operações" items={NAV_OPS} path={path} />
+      <nav aria-label="Menu principal" className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2.5 py-3">
+        <NavLink item={DASHBOARD} active={isActive(path, DASHBOARD.to)} onNavigate={onNavigate} />
+        <div className="my-2 border-t border-sidebar-border" />
+        {NAV_GROUPS.map((group) => {
+          const open = expanded === group.id;
+          const current = activeGroup === group.id;
+          const sectionId = id + "-" + group.id;
+          return (
+            <div key={group.id}>
+              <button
+                type="button"
+                aria-expanded={open}
+                aria-controls={sectionId}
+                onClick={() => setExpanded(open ? undefined : group.id)}
+                className={cn(
+                  "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium transition-colors",
+                  current ? "text-foreground" : "text-muted-foreground hover:bg-sidebar-accent/40 hover:text-sidebar-foreground",
+                )}
+              >
+                <group.icon className={cn("h-4 w-4 shrink-0", current && "text-primary")} />
+                <span className="flex-1 leading-snug">{group.label}</span>
+                {current && !open && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />}
+                <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 opacity-70 transition-transform", open && "rotate-180")} />
+              </button>
+              <div id={sectionId} hidden={!open} className="ml-4 space-y-0.5 border-l border-sidebar-border pl-2">
+                {group.items.map((item) => (
+                  <NavLink key={item.to} item={item} active={isActive(path, item.to)} onNavigate={onNavigate} />
+                ))}
+              </div>
+            </div>
+          );
+        })}
+        <div className="my-2 border-t border-sidebar-border" />
+        <NavLink item={SETTINGS} active={isActive(path, SETTINGS.to)} onNavigate={onNavigate} />
       </nav>
-
-
-      <div className="border-t border-sidebar-border p-3">
+      <div className="shrink-0 border-t border-sidebar-border p-2.5">
         <UserMenu />
       </div>
-    </aside>
+    </>
   );
 }
 
-type NavItem = { to: string; label: string; icon: typeof ChartLine };
-
-function NavSection({
-  title,
-  items,
-  path,
-}: {
-  title: string;
-  items: ReadonlyArray<NavItem>;
-  path: string;
-}) {
+function NavLink({ item, active, onNavigate }: { item: NavItem; active: boolean; onNavigate?: () => void }) {
   return (
-    <div className="space-y-0.5">
-      <p className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">
-        {title}
-      </p>
-      {items.map((item) => {
-        const active = path === item.to || path.startsWith(item.to + "/");
-        return (
-          <Link
-            key={item.to}
-            to={item.to as never}
-            className={cn(
-              "flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",
-              active
-                ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                : "text-muted-foreground hover:bg-sidebar-accent/40 hover:text-sidebar-foreground",
-            )}
-          >
-            <item.icon className="h-4 w-4 shrink-0" />
-            <span className="truncate">{item.label}</span>
-            {active && (
-              <motion.span
-                layoutId="active-indicator"
-                className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-primary"
-              />
-            )}
-          </Link>
-        );
-      })}
-    </div>
+    <Link
+      to={item.to as never}
+      onClick={onNavigate}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "flex min-h-9 items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] leading-snug transition-colors",
+        active
+          ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+          : "text-muted-foreground hover:bg-sidebar-accent/40 hover:text-sidebar-foreground",
+      )}
+    >
+      <item.icon className="h-3.5 w-3.5 shrink-0" />
+      <span className="min-w-0 flex-1">{item.label}</span>
+      {active && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />}
+    </Link>
   );
 }
 
-
-function Topbar() {
+function Topbar({ path }: { path: string }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => setMenuOpen(false), [path]);
+  const group = NAV_GROUPS.find((group) => group.items.some((item) => isActive(path, item.to)));
+  const selected = group?.items.find((item) => isActive(path, item.to));
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-border bg-background/80 px-6 backdrop-blur-md lg:px-8">
-      <CompanySwitcher />
-      <div className="text-xs text-muted-foreground numeric">
+    <header className="sticky top-0 z-30 flex h-14 min-w-0 items-center justify-between gap-3 border-b border-border bg-background/90 px-4 backdrop-blur-md sm:px-6 xl:px-8">
+      <div className="flex min-w-0 items-center gap-2">
+        <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+          <SheetTrigger asChild>
+            <Button variant="ghost" size="icon" className="shrink-0 lg:hidden" aria-label="Abrir menu">
+              <Menu className="h-5 w-5" />
+            </Button>
+          </SheetTrigger>
+          <SheetContent side="left" className="flex w-72 flex-col gap-0 border-sidebar-border bg-sidebar p-0" aria-describedby={undefined}>
+            <SheetTitle className="sr-only">Menu de navegação</SheetTitle>
+            <Sidebar path={path} onNavigate={() => setMenuOpen(false)} />
+          </SheetContent>
+        </Sheet>
+        <CompanySwitcher />
+        {group && selected && <div className="hidden min-w-0 items-center gap-2 border-l border-border pl-3 text-xs xl:flex">
+          <span className="truncate text-muted-foreground">{group.label}</span>
+          <span className="text-muted-foreground">/</span>
+          <span className="truncate font-medium">{selected.label}</span>
+        </div>}
+      </div>
+      <div className="hidden shrink-0 text-xs text-muted-foreground numeric md:block">
         {new Date().toLocaleDateString("pt-BR", {
-          weekday: "long",
           day: "2-digit",
-          month: "long",
+          month: "short",
           year: "numeric",
         })}
       </div>
@@ -214,13 +269,13 @@ function CompanySwitcher() {
   const active = data?.find((c) => c.id === activeCompanyId);
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex min-w-0 items-center gap-2">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="outline" className="gap-2">
-            <Building2 className="h-4 w-4" />
-            {isLoading ? "Carregando…" : (active?.name ?? "Selecione")}
-            <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+          <Button variant="outline" size="sm" className="min-w-0 gap-2">
+            <Building2 className="h-4 w-4 shrink-0" />
+            <span className="max-w-[min(44vw,18rem)] truncate">{isLoading ? "Carregando…" : (active?.name ?? "Selecione")}</span>
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-64">
@@ -341,3 +396,4 @@ function UserMenu() {
     </DropdownMenu>
   );
 }
+
