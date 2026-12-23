@@ -3,6 +3,8 @@ import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {formatBRL} from "@/lib/money";
 import {FIELD_LABELS,decodeSettlementCsv,compareSettlementEvidence,parseSettlementGrid,suggestFieldMap,validFieldMap,type CandidateForEvidence,type FieldMap,type SettlementField,type SettlementComparison,type EvidenceState} from "./erp-settlement-evidence.domain";
+import {Agne540ReviewPanel} from "./agne-540-review-panel";
+import type {AgneReport,ReportDebit} from "./agne-540.domain";
 import {closeCsvCell} from "./monthly-reconciliation.domain";
 
 const labels:Record<EvidenceState,string>={coincidencias:"Coincidências nos dois lados",parcial:"Identificação parcial","data-valor":"Somente data e valor",divergencia:"Divergência",ambiguo:"Ambíguo","sem-candidato":"Sem candidato"};
@@ -10,7 +12,8 @@ export const settlementEvidenceLabel=(state:EvidenceState)=>labels[state];
 const selectClass="w-full rounded-md border bg-background px-2 py-2 text-sm";
 type Sheet={name:string;grid:unknown[][]};
 
-export function ErpSettlementEvidencePanel({month,candidates,onResult,disabled}:{month:string;candidates:CandidateForEvidence[];onResult:(rows:SettlementComparison[])=>void;disabled:boolean}){
+export function ErpSettlementEvidencePanel({month,candidates,debits,onOpenBank,onResult,disabled}:{month:string;candidates:CandidateForEvidence[];debits:ReportDebit[];onOpenBank:(accountId:string,importId:string)=>void;onResult:(rows:SettlementComparison[])=>void;disabled:boolean}){
+  const [agne,setAgne]=useState<AgneReport|null>(null);
   const [sheets,setSheets]=useState<Sheet[]>([]),[filename,setFilename]=useState(""),[sheet,setSheet]=useState(0),[header,setHeader]=useState(1);
   const [map,setMap]=useState<FieldMap>(suggestFieldMap([])),[account,setAccount]=useState(""),[confirmed,setConfirmed]=useState(false);
   const [error,setError]=useState(""),[loading,setLoading]=useState(false),[analyzed,setAnalyzed]=useState(false),[results,setResults]=useState<SettlementComparison[]>([]),[page,setPage]=useState(0);
@@ -22,11 +25,12 @@ export function ErpSettlementEvidencePanel({month,candidates,onResult,disabled}:
   function clear(){setConfirmed(false);setAnalyzed(false);setResults([]);setPage(0);onResult([]);}
   function selectSheet(next:number,head=1){setSheet(next);setHeader(head);setMap(suggestFieldMap(sheets[next]?.grid[head-1]??[]));clear();}
   async function readFile(file:File|undefined){
-    clear();setError("");setSheets([]);setFilename("");setAccount("");
+    clear();setError("");setSheets([]);setAgne(null);setFilename("");setAccount("");
     if(!file)return;
-    if(file.size>5*1024*1024||! /\.(csv|xlsx|xls)$/i.test(file.name)){setError("Selecione CSV, XLS ou XLSX de até 5 MB.");return;}
+    if(file.size>5*1024*1024||! /\.(pdf|csv|xlsx|xls)$/i.test(file.name)){setError("Selecione PDF, CSV, XLS ou XLSX de até 5 MB.");return;}
     setLoading(true);
     try{
+      if(/\.pdf$/i.test(file.name)){const {readAgne540}=await import("./agne-540-pdf");const report=await readAgne540(file,month);setAgne(report);setFilename(file.name);return;}
       const XLSX=await import("xlsx");
       const bytes=await file.arrayBuffer();
       const wb=/\.csv$/i.test(file.name)?XLSX.read(decodeSettlementCsv(bytes),{type:"string",raw:true,cellDates:false}):XLSX.read(bytes,{type:"array",raw:true,cellDates:false});
@@ -61,10 +65,11 @@ export function ErpSettlementEvidencePanel({month,candidates,onResult,disabled}:
   return <details className="rounded-lg border border-primary/30 p-3">
     <summary className="cursor-pointer font-medium text-sm">Cruzar relatório de baixas AGNE</summary>
     <div className="space-y-3 pt-3">
-      <p className="text-xs text-muted-foreground">Use o relatório de contas a pagar efetivamente baixadas no mês, e não a relação de títulos em aberto. A leitura é local, sem armazenar o arquivo nem criar lançamentos. Referência do banco e número do título ERP são campos diferentes. Use datas DD/MM/AAAA ou AAAA-MM-DD e valores em reais com até duas casas decimais. Confira os identificadores (inclusive zeros à esquerda).</p>
-      <Input type="file" accept=".csv,.xls,.xlsx" disabled={disabled||loading} onChange={e=>{void readFile(e.target.files?.[0]);e.target.value="";}}/>
+      <p className="text-xs text-muted-foreground">Preferencialmente envie o PDF Duplicatas Pagas (540), com o mês completo. Ele é reconhecido automaticamente e utiliza o valor líquido. Os demais formatos exigem mapear as colunas. A leitura é local, sem armazenar o arquivo nem criar lançamentos. Referência do banco e número do título ERP são campos diferentes. Use datas DD/MM/AAAA ou AAAA-MM-DD e valores em reais com até duas casas decimais. Confira os identificadores (inclusive zeros à esquerda).</p>
+      <Input type="file" accept=".pdf,.csv,.xls,.xlsx" disabled={disabled||loading} onChange={e=>{void readFile(e.target.files?.[0]);e.target.value="";}}/>
       {loading&&<p className="text-sm">Lendo arquivo…</p>}
       {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
+      {agne&&<><p className="text-xs text-muted-foreground break-all">{filename}</p><Agne540ReviewPanel report={agne} debits={debits} candidates={candidates} onResult={onResult} onOpenBank={onOpenBank} disabled={disabled}/></>}
       {!!sheets.length&&<>
         <p className="text-xs text-muted-foreground break-all">{filename}</p>
         <div className="grid gap-3 sm:grid-cols-3">

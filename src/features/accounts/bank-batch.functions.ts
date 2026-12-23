@@ -9,6 +9,7 @@ const Count = z.number().int().nonnegative();
 const Preview = z.object({
   counts: z.object({ total: Count, matched: Count, ignored: Count, special: Count,
     ready: Count, review: Count, ambiguous: Count, unmatched: Count }),
+  debits:z.array(z.object({entryId:z.string().uuid(),importId:z.string().uuid(),accountId:z.string().uuid(),accountName:z.string(),date:z.string(),description:z.string(),amountCents:z.number().int().negative(),bankReference:z.string().nullable(),state:z.enum(["ready","review","ambiguous","unmatched","matched","ignored","special"])})),
   rows: z.array(z.object({
     entryId: z.string().uuid(), importId: z.string().uuid(), accountId: z.string().uuid(),
     accountName: z.string(), date: z.string(), description: z.string(), amountCents: z.number().int(),
@@ -45,7 +46,7 @@ export const previewBankBatch = createServerFn({ method: "POST" })
     const result=Preview.parse(bank.data);
     const history=ErpContext.parse(erp.data);
     const byTitle=new Map(history.rows.map(r=>[r.transactionId,r]));
-    return {month,counts:result.counts,erpContext:history.counts,rows:result.rows.map(r=>{
+    return {month,counts:result.counts,debits:result.debits,erpContext:history.counts,rows:result.rows.map(r=>{
       const h=byTitle.get(r.transactionId);
       return {...r,erpParty:h?.partyName??null,erpDocument:h?.document??null,erpCode:h?.erpCode??null,erpConflict:h?.conflict??false,erpRecovered:!!h};
     })};

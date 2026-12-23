@@ -66,7 +66,7 @@ export function BankBatchPanel({companyId,initialMonth,onClose,onOpenBank}:{comp
           <p className="text-sm">{data.erpContext.recovered} de {data.erpContext.eligible} títulos · {data.erpContext.withParty} com favorecido · {data.erpContext.withDocument} com documento ERP{data.erpContext.conflicts>0?` · ${data.erpContext.conflicts} conflitantes`:""}</p>
           <p className="text-xs text-muted-foreground">Referências recuperadas dos arquivos já importados. Identificação do ERP, isoladamente, não comprova saída bancária.</p>
         </div>
-        <ErpSettlementEvidencePanel key={companyId+":"+data.month+":"+query.dataUpdatedAt} month={data.month} candidates={data.rows} onResult={setComparison} disabled={disabled}/>
+        <ErpSettlementEvidencePanel key={companyId+":"+data.month+":"+query.dataUpdatedAt} month={data.month} candidates={data.rows} debits={data.debits} onOpenBank={onOpenBank} onResult={setComparison} disabled={disabled}/>
         <div className="flex flex-wrap gap-2 items-end">
           <label className="space-y-1 text-xs flex-1 min-w-[220px]">Pesquisar extrato, favorecido ou documento<Input placeholder="Nome, referência, valor ou data" value={search} onChange={e=>setSearch(e.target.value)} disabled={disabled}/></label>
           <label className="space-y-1 text-xs">Conta<select className="block rounded-md border bg-background p-2 text-sm" value={account} onChange={e=>setAccount(e.target.value)} disabled={disabled}><option value="">Todas as contas</option>{accounts.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
