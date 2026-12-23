@@ -1,3 +1,4 @@
+import { STATEMENT_MONTH_PATTERN, statementMonthBounds } from "./statement-history";
 import { createServerFn } from "@tanstack/react-start";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -284,18 +285,37 @@ export const listBankStatementImports = createServerFn({ method: "POST" })
       companyId: z.string().uuid(),
       bankAccountId: z.string().uuid(),
       limit: z.number().int().min(1).max(50).default(20),
+      month: z.string().regex(STATEMENT_MONTH_PATTERN).optional(),
+      includeImportId: z.string().uuid().optional(),
     }).parse(input),
   )
   .handler(async ({ context, data }) => {
-    const { data: rows, error } = await context.supabase
+    // Filter in the database so old months are not limited by the recent list.
+    const base = () => context.supabase
       .from("bank_statement_imports")
       .select("id,file_name,file_format,period_start,period_end,entries_count,duplicate_count,credit_total_cents,debit_total_cents,closing_balance_cents,status,error,created_at")
       .eq("company_id", data.companyId)
-      .eq("bank_account_id", data.bankAccountId)
+      .eq("bank_account_id", data.bankAccountId);
+    let query = base();
+    if (data.month) {
+      const { start, end } = statementMonthBounds(data.month);
+      query = query.lte("period_start", end).gte("period_end", start);
+    }
+    const { data: rows, error } = await query
+      .order("period_end", { ascending: false, nullsFirst: false })
       .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
       .limit(data.limit);
     if (error) throw new Error(error.message);
-    return rows ?? [];
+    const result = rows ?? [];
+    // Opening a receipt for an old duplicate must still expose the exact saved
+    // file, even if it is outside the newest 30. Scope by company AND account.
+    if (!data.month && data.includeImportId && !result.some(r => r.id === data.includeImportId)) {
+      const { data: included, error: includedError } = await base().eq("id", data.includeImportId).maybeSingle();
+      if (includedError) throw new Error(includedError.message);
+      if (included) result.unshift(included);
+    }
+    return result;
   });
 
 interface StatementEntryRow {
