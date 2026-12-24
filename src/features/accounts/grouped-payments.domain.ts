@@ -11,6 +11,13 @@ export function matchGroupedReport(titles:readonly GroupTitle[], history:readonl
   const result=new Map<string,SettlementRow>();
   if(!report||(report.accountId&&report.accountId!==accountId))return result;
   const historyById=new Map(history.map(r=>[r.transactionId,r]));
+  const reportByKey=new Map<string,SettlementRow[]>();
+  const evidenceKey=(date:string,amount:number,document:string)=>JSON.stringify([date,amount,exactReference(document)]);
+  for(const row of report.titles){
+    if(!row.document)continue;
+    const key=evidenceKey(row.date,row.amount,row.document);
+    const list=reportByKey.get(key)??[];list.push(row);reportByKey.set(key,list);
+  }
   const claims=new Map<number,string[]>();
   const rows=new Map<number,SettlementRow>();
   for(const t of titles){
@@ -18,7 +25,7 @@ export function matchGroupedReport(titles:readonly GroupTitle[], history:readonl
     if(!h||h.conflict||!h.document)continue;
     const names=[t.party,h.partyName].filter((v):v is string=>!!v).map(normalizedName);
     if(!names.length)continue;
-    const matches=report.titles.filter(r=>r.amount===t.amount&&r.date===t.paidDate&&r.document&&exactReference(r.document)===exactReference(h.document)&&!!r.party&&names.every(n=>n===normalizedName(r.party)));
+    const matches=(reportByKey.get(evidenceKey(t.paidDate,t.amount,h.document))??[]).filter(r=>!!r.party&&names.every(n=>n===normalizedName(r.party)));
     if(matches.length!==1)continue;
     const row=matches[0];rows.set(row.line,row);claims.set(row.line,[...(claims.get(row.line)??[]),t.id]);
   }
@@ -28,7 +35,7 @@ export function matchGroupedReport(titles:readonly GroupTitle[], history:readonl
 
 // Deliberately bounded suggestions; this is not proof of uniqueness. Manual
 // selection supports up to 100 titles, including mixed suppliers.
-export function suggestGroupedPayments(titles:readonly GroupTitle[],target:number,history:readonly GroupHistory[]=[],limit=12){
+export function suggestGroupedPayments(titles:readonly GroupTitle[],target:number,history:readonly GroupHistory[]=[],limit=12,allowTriples=true){
   if(!Number.isSafeInteger(target)||target<=0)return {options:[] as GroupOption[],limited:false};
   const eligible=titles.filter(t=>Number.isSafeInteger(t.amount)&&t.amount>0&&t.amount<target);
   const byId=new Map(eligible.map(t=>[t.id,t]));
@@ -62,7 +69,7 @@ export function suggestGroupedPayments(titles:readonly GroupTitle[],target:numbe
     if(limited)break outer;
   }
   // Triples only on bounded candidate lists; the manual picker remains usable.
-  if(eligible.length<=120&&!limited){
+  if(allowTriples&&eligible.length<=120&&!limited){
     outer:for(let i=0;i<eligible.length;i++)for(let j=i+1;j<eligible.length;j++){
       for(const k of amounts.get(target-eligible[i].amount-eligible[j].amount)??[]){
         if(k<=j)continue;
@@ -70,7 +77,7 @@ export function suggestGroupedPayments(titles:readonly GroupTitle[],target:numbe
         if(limited)break outer;
       }
     }
-  }else if(eligible.length>120)limited=true;
+  }else if(eligible.length>120||!allowTriples)limited=true;
   return {options:out,limited};
 }
 

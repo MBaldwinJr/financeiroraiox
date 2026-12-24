@@ -1055,6 +1055,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      preview_grouped_bank_queue: { Args: { p_company_id: string; p_month: string }; Returns: Json }
       preview_grouped_bank_payment: { Args: { p_company_id: string; p_entry_id: string }; Returns: Json }
       confirm_grouped_bank_payment: { Args: { p_company_id: string; p_entry_id: string; p_transaction_ids: string[]; p_review_note: string }; Returns: number }
       revoke_grouped_bank_payment: { Args: { p_company_id: string; p_entry_id: string }; Returns: number }

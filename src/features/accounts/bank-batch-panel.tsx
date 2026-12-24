@@ -43,7 +43,7 @@ export function BankBatchPanel({companyId,initialMonth,onClose,onOpenBank}:{comp
     onSuccess:async result=>{
       toast.success(`${result.matched} movimentações conciliadas. Nenhum lançamento foi criado.`);
       setSelected(new Set()); setConfirmed(false);
-      await Promise.all(["bank-batch","bank-accounts","bank-statement-imports","bank-statement-entries","transactions","acquirer-bank-evidence","monthly-reconciliation","grouped-bank-payment"].map(k=>qc.invalidateQueries({queryKey:[k,companyId]})));
+      await Promise.all(["bank-batch","bank-accounts","bank-statement-imports","bank-statement-entries","transactions","acquirer-bank-evidence","monthly-reconciliation","grouped-bank-payment","grouped-bank-queue"].map(k=>qc.invalidateQueries({queryKey:[k,companyId]})));
     },
     onError:e=>{toast.error(e.message);setSelected(new Set());setConfirmed(false);void query.refetch();}
   });
@@ -72,7 +72,7 @@ export function BankBatchPanel({companyId,initialMonth,onClose,onOpenBank}:{comp
           <p className="text-xs text-muted-foreground">Referências recuperadas dos arquivos já importados. Identificação do ERP, isoladamente, não comprova saída bancária.</p>
         </div>
         <ErpSettlementEvidencePanel key={companyId+":"+data.month+":"+query.dataUpdatedAt} month={data.month} candidates={data.rows} debits={data.debits} onOpenBank={onOpenBank} onResult={setComparison} onGroupedReport={setGroupReport} disabled={disabled}/>
-        <GroupedPaymentsPanel key={companyId+":"+data.month} companyId={companyId} debits={data.debits} history={data.groupHistory} report={groupReport} disabled={disabled} onOpenBank={onOpenBank}/>
+        <GroupedPaymentsPanel key={companyId+":"+data.month} companyId={companyId} month={data.month} debits={data.debits} history={data.groupHistory} report={groupReport} disabled={disabled} onOpenBank={onOpenBank}/>
         <div className="flex flex-wrap gap-2 items-end">
           <label className="space-y-1 text-xs flex-1 min-w-[220px]">Pesquisar extrato, favorecido ou documento<Input placeholder="Nome, referência, valor ou data" value={search} onChange={e=>setSearch(e.target.value)} disabled={disabled}/></label>
           <label className="space-y-1 text-xs">Conta<select className="block rounded-md border bg-background p-2 text-sm" value={account} onChange={e=>setAccount(e.target.value)} disabled={disabled}><option value="">Todas as contas</option>{accounts.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>

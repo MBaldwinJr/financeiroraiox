@@ -156,6 +156,7 @@ export function BankReconciliationPanel({ companyId, account, onClose, initialIm
     void qc.invalidateQueries({ queryKey: ["bank-batch", companyId] });
     void qc.invalidateQueries({ queryKey: ["monthly-reconciliation", companyId] });
     void qc.invalidateQueries({ queryKey: ["grouped-bank-payment", companyId] });
+    void qc.invalidateQueries({ queryKey: ["grouped-bank-queue", companyId] });
   };
 
   const importMut = useMutation({
