@@ -35,6 +35,7 @@ jobs:
             -f supabase/migrations/20261221141500_bank_statement_reconciliation.sql \
             -f supabase/migrations/20261221160000_bank_statement_source_immutability.sql \
             -f supabase/migrations/20261223110000_acquirer_bank_links.sql \
-            -f supabase/migrations/20261223204727_grouped_bank_payments.sql
+            -f supabase/migrations/20261223204727_grouped_bank_payments.sql \
+            -f supabase/migrations/20261224163003_grouped_payments_monthly_queue.sql
       - name: Verify atomic confirmation, conflict rejection, authorization, release and history
         run: psql -X -v ON_ERROR_STOP=1 -h localhost -U postgres -d fixture -f tests/postgres/grouped-payments-integration.sql

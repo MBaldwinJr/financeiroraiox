@@ -30,6 +30,12 @@ do $test$
 declare c uuid:='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'; e uuid:='aaaa0000-0000-4000-8000-000000000003'; e2 uuid:='aaaa0000-0000-4000-8000-000000000004';
  t1 uuid:='aaaa0000-0000-4000-8000-000000000011'; t2 uuid:='aaaa0000-0000-4000-8000-000000000012'; b uuid:='aaaa0000-0000-4000-8000-000000000001'; j jsonb;
 begin
+ j:=public.preview_grouped_bank_queue(c,'2026-11-01');
+ if jsonb_array_length(j->'debits')<>3 or jsonb_array_length(j->'titles')<>3 then raise exception 'wrong queue inventory: %',j;end if;
+ if exists(select 1 from jsonb_array_elements(j->'debits') r where r->>'entryId'='aaaa0000-0000-4000-8000-000000000005') then raise exception 'queue includes special split';end if;
+ if exists(select 1 from public.bank_statement_group_links) then raise exception 'preview wrote group';end if;
+ if jsonb_array_length(public.preview_grouped_bank_queue(c,'2026-10-01')->'debits')<>0 then raise exception 'wrong period';end if;
+ begin perform public.preview_grouped_bank_queue(c,'2026-11-02');raise exception 'invalid month accepted';exception when raise_exception then if sqlerrm='invalid month accepted' then raise;end if;end;
  j:=public.preview_grouped_bank_payment(c,e);
  if j->>'state'<>'pending' or jsonb_array_length(j->'titles')<>3 then raise exception 'preview leaked or missed candidates: %',j; end if;
  begin perform public.confirm_grouped_bank_payment(c,e,array[t1,'aaaa0000-0000-4000-8000-000000000015'::uuid],'soma menor');raise exception 'accepted wrong sum';exception when raise_exception then if sqlerrm='accepted wrong sum' then raise;end if;end;
@@ -43,7 +49,9 @@ begin
  if (select grouped_transaction_count from public.bank_statement_entries where id=e)<>2 then raise exception 'group not counted';end if;
  if (select bank_account_id from public.transactions where id=t1) is distinct from b then raise exception 'missing account not set';end if;
  if (select count(*) from public.bank_statement_group_links where entry_id=e and revoked_at is null)<>2 then raise exception 'missing links';end if;
- if public.preview_grouped_bank_payment(c,e)->>'state'<>'matched' then raise exception 'matched group not visible';end if;
+ j:=public.preview_grouped_bank_queue(c,'2026-11-01');
+ if exists(select 1 from jsonb_array_elements(j->'titles') r where r->>'id' in (t1::text,t2::text)) or exists(select 1 from jsonb_array_elements(j->'debits') r where r->>'entryId'=e::text) then raise exception 'queue includes reserved group';end if;
+ if public.preview_grouped_bank_payment(c,e)->>'state'<>'matched'  then raise exception 'matched group not visible';end if;
  if exists(select 1 from jsonb_array_elements(public.preview_grouped_bank_payment(c,e2)->'titles') r where r->>'id' in (t1::text,t2::text)) then raise exception 'reserved titles exposed';end if;
  if exists(select 1 from jsonb_array_elements(public.preview_bank_statement_batch(c,'2026-11-01')->'rows') r where r->>'transactionId'=t1::text) then raise exception 'legacy batch offers reserved title';end if;
  begin perform public.confirm_grouped_bank_payment(c,e2,array[t1,t2],'duplicado');raise exception 'accepted reused';exception when raise_exception then if sqlerrm='accepted reused' then raise;end if;end;
@@ -55,6 +63,8 @@ begin
  if (select bank_account_id from public.transactions where id=t2) is distinct from b then raise exception 'existing account overwritten';end if;
  if (select count(*) from public.bank_statement_group_links where entry_id=e and revoked_at is not null and revoked_by=auth.uid())<>2 then raise exception 'missing audit';end if;
  if (select reconciliation_status from public.bank_statement_entries where id=e)<>'unmatched' then raise exception 'entry not restored';end if;
+ j:=public.preview_grouped_bank_queue(c,'2026-11-01');
+ if not exists(select 1 from jsonb_array_elements(j->'titles') r where r->>'id'=t1::text) or not exists(select 1 from jsonb_array_elements(j->'debits') r where r->>'entryId'=e::text) then raise exception 'queue did not release revoked group';end if;
  if public.confirm_grouped_bank_payment(c,e2,array[t1,t2],'novo comprovante')<>2 then raise exception 'released titles not reusable';end if;
 end $test$;
 select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',true);
@@ -64,6 +74,7 @@ end $$;
 select set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',true);
 do $$begin
  if exists(select 1 from public.bank_statement_group_links) then raise exception 'cross-company audit visible';end if;
+ begin perform public.preview_grouped_bank_queue('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','2026-11-01');raise exception 'cross company queue';exception when raise_exception then if sqlerrm='cross company queue' then raise;end if;end;
  begin perform public.preview_grouped_bank_payment('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','aaaa0000-0000-4000-8000-000000000004');raise exception 'cross company preview';exception when raise_exception then if sqlerrm='cross company preview' then raise;end if;end;
 end $$;
 reset role;
